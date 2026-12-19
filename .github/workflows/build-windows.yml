@@ -121,7 +121,7 @@ jobs:
           & C:\msys64\usr\bin\bash.exe -lc "pacman -S --needed --noconfirm make nasm curl tar xz diffutils gcc"
           if ($LASTEXITCODE -ne 0) { throw "pacman failed" }
 
-      - name: Get the libraries and apply the port's changes
+      - name: Get the libraries
         working-directory: S:\KSOFCC\FridayNative
         run: |
           if (-not (Test-Path S:\)) { subst S: "$env:GITHUB_WORKSPACE\s" }
@@ -129,13 +129,55 @@ jobs:
           git config --global user.name "CI"
           git config --global core.longpaths true
           powershell -NoProfile -ExecutionPolicy Bypass -File .\.github\scripts\run-step.ps1 apply_overlay .\scripts\setup\apply_overlay.ps1
-
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          powershell -NoProfile -ExecutionPolicy Bypass -File .\.github\scripts\run-step.ps1 patch_funkin_orbis .\scripts\setup\patch_funkin_orbis.ps1
 
+      # The game bakes a few files into the program at compile time (credits and the editor
+      # UI layouts). They live in the assets\exclude folder of the game's asset repository.
+      # Only that small folder is fetched; no music, images or other game assets.
+      - name: Get the build-time game data (assets exclude folder only)
+        working-directory: S:\KSOFCC\FridayNative
+        run: |
+          if (-not (Test-Path S:\)) { subst S: "$env:GITHUB_WORKSPACE\s" }
+          $funkin = "third_party\funkin"
+          $line = git -C $funkin ls-tree HEAD assets
+          $sha = ($line -split '\s+')[2]
+          if (-not $sha) { throw "Could not read the assets commit from $funkin" }
+          Write-Host "assets commit: $sha"
+          $dir = "$funkin\assets"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Push-Location $dir
+          git init -q
+          git remote add origin https://github.com/FunkinCrew/Funkin.assets
+          git config extensions.partialClone origin
+          git sparse-checkout init --cone
+          git sparse-checkout set exclude
+          git fetch --depth 1 --filter=blob:none origin $sha
+          if ($LASTEXITCODE -ne 0) { throw "git fetch of the assets failed" }
+          git checkout -q FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { throw "git checkout of the assets failed" }
+          Pop-Location
+          if (-not (Test-Path "$dir\exclude\data\credits.json")) { throw "exclude\data\credits.json is missing after the fetch" }
+          Get-ChildItem "$dir\exclude" -Recurse -File | Measure-Object | ForEach-Object { Write-Host "$($_.Count) files fetched" }
+
+      - name: Apply the port's changes
+        working-directory: S:\KSOFCC\FridayNative
+        run: |
+          if (-not (Test-Path S:\)) { subst S: "$env:GITHUB_WORKSPACE\s" }
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\.github\scripts\run-step.ps1 patch_funkin_orbis .\scripts\setup\patch_funkin_orbis.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           powershell -NoProfile -ExecutionPolicy Bypass -File .\.github\scripts\run-step.ps1 patch_funkin_modlist .\scripts\setup\patch_funkin_modlist.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Install the Haxe libraries for the game
+        working-directory: S:\KSOFCC\FridayNative
+        run: |
+          if (-not (Test-Path S:\)) { subst S: "$env:GITHUB_WORKSPACE\s" }
+          if (-not (Test-Path .\third_party\funkin\.haxelib)) {
+            Push-Location .\third_party\funkin
+            haxelib newrepo
+            Pop-Location
+          }
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\.github\scripts\run-step.ps1 install_funkin_libs .\scripts\setup\install_funkin_libs.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Stamp the version into the PKG
