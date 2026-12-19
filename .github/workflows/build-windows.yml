@@ -95,7 +95,9 @@ jobs:
           curl.exe -L --fail --retry 3 -o $archive $env:OPENORBIS_URL
           Write-Host "download exit code: $LASTEXITCODE, size: $((Get-Item $archive).Length) bytes"
           # The archive holds OpenOrbis\PS4Toolchain, with Windows tools in bin\windows.
-          tar -xzf $archive -C S:\
+          # tar cannot create files through a SUBST drive (it uses \\?\S:\ paths), so it
+          # extracts into the real folder behind S:, which is the same place.
+          tar -xzf $archive -C "$env:GITHUB_WORKSPACE\s"
           Write-Host "tar exit code: $LASTEXITCODE"
           if (-not (Test-Path S:\OpenOrbis\PS4Toolchain\bin\windows\create-fself.exe)) {
             Write-Host "Contents of S:\ after extracting:"
