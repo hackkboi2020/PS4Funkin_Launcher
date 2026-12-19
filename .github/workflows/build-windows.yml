@@ -1,0 +1,124 @@
+name: Build PS4 PKG (Windows)
+
+# Builds the fork with the original Funkin' Native scripts, which expect the project on
+# an S: drive. The runner has no S: drive, so each step maps one to a folder in the
+# workspace with `subst`.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  HAXE_VERSION: "4.3.7"
+  OPENORBIS_URL: https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.3/toolchain-llvm-18.2.zip
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - name: "Check out the fork into the S drive layout"
+        uses: actions/checkout@v7
+        with:
+          path: s/KSOFCC/FridayNative
+          fetch-depth: 0
+
+      - name: Map the S drive
+        run: |
+          subst S: "$env:GITHUB_WORKSPACE\s"
+          Get-ChildItem S:\ | Select-Object Name
+
+      - name: Install Haxe
+        run: |
+          $zip = "$env:RUNNER_TEMP\haxe.zip"
+          Invoke-WebRequest "https://github.com/HaxeFoundation/haxe/releases/download/$env:HAXE_VERSION/haxe-$env:HAXE_VERSION-win64.zip" -OutFile $zip
+          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP\haxe-unpack"
+          $dir = Get-ChildItem "$env:RUNNER_TEMP\haxe-unpack" -Directory | Select-Object -First 1
+          Move-Item $dir.FullName "C:\haxe"
+          "C:\haxe" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          "HAXE_STD_PATH=C:\haxe\std" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Install the OpenOrbis toolchain
+        run: |
+          if (-not (Test-Path S:\)) { subst S: "$env:GITHUB_WORKSPACE\s" }
+          $zip = "$env:RUNNER_TEMP\openorbis.zip"
+          Invoke-WebRequest $env:OPENORBIS_URL -OutFile $zip
+          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP\openorbis-unpack"
+          $tool = Get-ChildItem "$env:RUNNER_TEMP\openorbis-unpack" -Recurse -Filter create-fself.exe | Select-Object -First 1
+          if (-not $tool) { throw "create-fself.exe not found in the OpenOrbis download" }
+          # bin\windows\create-fself.exe -> PS4Toolchain is two folders up
+          $toolchain = Split-Path (Split-Path $tool.DirectoryName -Parent) -Parent
+          New-Item -ItemType Directory -Force -Path S:\OpenOrbis | Out-Null
+          Move-Item $toolchain S:\OpenOrbis\PS4Toolchain
+          Get-ChildItem S:\OpenOrbis\PS4Toolchain | Select-Object Name
+          # The FFmpeg script wants clang and lld in S:\LLVM\bin
+          cmd /c mklink /J S:\LLVM "C:\Program Files\LLVM"
+          & S:\LLVM\bin\clang.exe --version
+
+      - name: Install the MSYS2 packages for FFmpeg
+        run: |
+          & C:\msys64\usr\bin\bash.exe -lc "pacman -S --needed --noconfirm make nasm curl tar xz diffutils gcc"
+          if ($LASTEXITCODE -ne 0) { throw "pacman failed" }
+
+      - name: Get the libraries and apply the port's changes
+        working-directory: S:\KSOFCC\FridayNative
+        run: |
+          if (-not (Test-Path S:\)) { subst S: "$env:GITHUB_WORKSPACE\s" }
+          git config --global user.email "ci@example.invalid"
+          git config --global user.name "CI"
+          git config --global core.longpaths true
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup\apply_overlay.ps1
+          if ($LASTEXITCODE -ne 0) { throw "apply_overlay failed" }
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup\patch_funkin_orbis.ps1
+          if ($LASTEXITCODE -ne 0) { throw "patch_funkin_orbis failed" }
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup\patch_funkin_modlist.ps1
+          if ($LASTEXITCODE -ne 0) { throw "patch_funkin_modlist failed" }
+
+      - name: Build FFmpeg for the PS4
+        working-directory: S:\KSOFCC\FridayNative
+        run: |
+          if (-not (Test-Path S:\)) { subst S: "$env:GITHUB_WORKSPACE\s" }
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_ffmpeg.ps1 -Msys C:\msys64
+          if ($LASTEXITCODE -ne 0) { throw "build_ffmpeg failed" }
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\patch_ffmpeg_video.ps1
+          if ($LASTEXITCODE -ne 0) { throw "patch_ffmpeg_video failed" }
+
+      - name: Build Lime for the PS4
+        working-directory: S:\KSOFCC\FridayNative
+        run: |
+          if (-not (Test-Path S:\)) { subst S: "$env:GITHUB_WORKSPACE\s" }
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_lime_native.ps1 -Gnm
+          if ($LASTEXITCODE -ne 0) { throw "build_lime_native failed" }
+
+      - name: Build the game and the PKG
+        working-directory: S:\KSOFCC\FridayNative
+        run: |
+          if (-not (Test-Path S:\)) { subst S: "$env:GITHUB_WORKSPACE\s" }
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_funkin.ps1 -Release -Gnm
+          if ($LASTEXITCODE -ne 0) { throw "build_funkin failed" }
+
+      - name: Upload the PKG
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          name: FunkinLauncher-pkg
+          path: s/KSOFCC/FridayNative/build/*.pkg
+          if-no-files-found: error
+
+      - name: Upload the build logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-logs
+          path: |
+            s/KSOFCC/FridayNative/build/*.log
+            s/KSOFCC/FridayNative/build/*.txt
+            s/KSOFCC/FridayNative/build/logs/*.log
+          if-no-files-found: ignore
