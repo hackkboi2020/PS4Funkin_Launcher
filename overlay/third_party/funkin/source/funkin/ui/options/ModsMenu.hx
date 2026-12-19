@@ -163,7 +163,9 @@ class ModsMenu extends Page<OptionsState.OptionsMenuPageName>
   function describe(mod:NativeMods.NativeModEntry):String
   {
     if (!mod.compatible)
-      return 'Made for another version of the game.';
+      return mod.api.length > 0
+        ? 'Made for API ' + mod.api + '. This game runs 0.8.x mods.'
+        : 'Missing or unreadable _polymod_meta.json.';
     var text = mod.description.split("\n").join(" ");
     if (text.length > MAX_DESC)
       text = text.substr(0, MAX_DESC - 3) + "...";

@@ -607,9 +607,7 @@ namespace lime
 
 		unsigned int UseProgram(unsigned int program)
 		{
-			// A program built from a shader missing in the cache was never really linked. glUseProgram would fail and leave
-			// the previous program bound, so the next draws and uniform updates would land on the wrong program and corrupt
-			// other sprites. Unbind instead and drop the draws until a usable program is selected.
+			// program with a missing shader: unbind and skip draws until a usable one is selected
 			bool missing = false;
 			{
 				std::lock_guard<std::mutex> lock(g_mutex);

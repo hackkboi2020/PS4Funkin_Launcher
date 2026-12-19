@@ -21,13 +21,20 @@ class NativeSettings
 	// Game volume set from the menu, 0 to 100
 	public static var volume:Int = -1;
 
-	// USB keyboard and mouse
-	public static var keyboard:Bool = true;
-	public static var mouse:Bool = true;
+	// USB keyboard and mouse, off by default
+	public static var keyboard:Bool = false;
+	public static var mouse:Bool = false;
+
+	// extra controller buttons, read live by the backend (OrbisInput.cpp)
+	public static final NOTE_KEYS:Array<String> = ["off", "left", "down", "up", "right"];
+	public static final SPACE_BUTTONS:Array<String> = ["off", "l1", "r1", "l2", "r2", "l3", "r3", "touchpad"];
+	public static var l2Note:String = "off";
+	public static var r2Note:String = "off";
+	public static var spaceButton:String = "off";
 
 	// values at boot
-	public static var bootKeyboard(default, null):Bool = true;
-	public static var bootMouse(default, null):Bool = true;
+	public static var bootKeyboard(default, null):Bool = false;
+	public static var bootMouse(default, null):Bool = false;
 
 	static var loaded:Bool = false;
 
@@ -71,18 +78,25 @@ class NativeSettings
 				keyboard = pair.value != "0";
 			else if (pair.key == "mouse")
 				mouse = pair.value != "0";
+			else if (pair.key == "l2" && NOTE_KEYS.indexOf(pair.value) >= 0)
+				l2Note = pair.value;
+			else if (pair.key == "r2" && NOTE_KEYS.indexOf(pair.value) >= 0)
+				r2Note = pair.value;
+			else if (pair.key == "space" && SPACE_BUTTONS.indexOf(pair.value) >= 0)
+				spaceButton = pair.value;
 		}
 
 		bootKeyboard = keyboard;
 		bootMouse = mouse;
-		trace('settings: stats ${statsName(statsMode)}, volume ${volume < 0 ? "game" : volume + "%"}, keyboard ${onOff(keyboard)}, mouse ${onOff(mouse)}');
+		trace('settings: stats ${statsName(statsMode)}, volume ${volume < 0 ? "game" : volume + "%"}, keyboard ${onOff(keyboard)}, mouse ${onOff(mouse)}, l2 $l2Note, r2 $r2Note, space $spaceButton');
 	}
 
 	public static function save():Void
 	{
 		write(FILE, "stats_panel=" + statsName(statsMode) + "\n"
 			+ "volume=" + volume + "\n");
-		write(INPUT_FILE, "keyboard=" + bit(keyboard) + "\nmouse=" + bit(mouse) + "\n");
+		write(INPUT_FILE, "keyboard=" + bit(keyboard) + "\nmouse=" + bit(mouse) + "\nl2=" + l2Note + "\nr2=" + r2Note
+			+ "\nspace=" + spaceButton + "\n");
 	}
 
 	// True when a setting changed that only applies after a restart

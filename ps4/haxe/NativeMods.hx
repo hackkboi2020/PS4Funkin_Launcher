@@ -11,6 +11,7 @@ typedef NativeModEntry =
 	var description:String;
 	var enabled:Bool;
 	var compatible:Bool;
+	var api:String;
 }
 
 @:cppFileCode("#include <stddef.h>
@@ -126,40 +127,30 @@ class NativeMods
 	public static function entries():Array<NativeModEntry>
 	{
 		var found = new Map<String, NativeModEntry>();
-		try
-		{
-			for (meta in funkin.modding.PolymodHandler.getAllMods())
-			{
-				found.set(meta.dirName, {
-					dir: meta.dirName,
-					title: meta.title != null && meta.title.length > 0 ? meta.title : meta.dirName,
-					version: meta.modVersion != null ? meta.modVersion.toString() : "",
-					description: meta.description != null ? StringTools.trim(meta.description) : "",
-					enabled: true,
-					compatible: true
-				});
-			}
-		}
-		catch (e:Dynamic)
-		{
-			trace('mods: scan failed ($e)');
-		}
-
-		// folders Polymod skipped (no meta or wrong api_version)
+		var names:Array<String> = [];
 		try
 		{
 			if (FileSystem.exists(ROOT))
-			{
-				for (name in FileSystem.readDirectory(ROOT))
-				{
-					if (!found.exists(name) && FileSystem.isDirectory(ROOT + "/" + name))
-						found.set(name, {dir: name, title: name, version: "", description: "", enabled: false, compatible: false});
-				}
-			}
+				names = FileSystem.readDirectory(ROOT);
 		}
 		catch (e:Dynamic)
 		{
 			trace('mods: could not list $ROOT ($e)');
+		}
+
+		for (name in names)
+		{
+			if (name.length == 0 || name.charAt(0) == "." || name.charAt(0) == "_")
+				continue;
+			try
+			{
+				if (FileSystem.isDirectory(ROOT + "/" + name))
+					found.set(name, readEntry(name));
+			}
+			catch (e:Dynamic)
+			{
+				trace('mods: $name skipped ($e)');
+			}
 		}
 
 		var ordered:Array<NativeModEntry> = [];
@@ -180,6 +171,58 @@ class NativeMods
 			entry.enabled = false;
 		rest.sort(function(a, b) return a.dir < b.dir ? -1 : (a.dir > b.dir ? 1 : 0));
 		return ordered.concat(rest);
+	}
+
+	// reads _polymod_meta.json, one broken mod doesn't stop the rest
+	static function readEntry(dir:String):NativeModEntry
+	{
+		var entry:NativeModEntry = {dir: dir, title: dir, version: "", description: "", enabled: false, compatible: false, api: ""};
+		var path = ROOT + "/" + dir + "/_polymod_meta.json";
+		if (!FileSystem.exists(path))
+		{
+			trace('mods: $dir has no _polymod_meta.json');
+			return entry;
+		}
+		var meta:Dynamic = null;
+		try
+		{
+			meta = haxe.Json.parse(File.getContent(path));
+		}
+		catch (e:Dynamic)
+		{
+			trace('mods: $dir has an unreadable _polymod_meta.json ($e)');
+			return entry;
+		}
+		if (meta == null)
+			return entry;
+		entry.title = text(meta.title, dir);
+		entry.description = text(meta.description, "");
+		entry.version = text(meta.mod_version, "");
+		entry.api = text(meta.api_version, "");
+		entry.compatible = apiSupported(entry.api);
+		entry.enabled = entry.compatible;
+		if (!entry.compatible)
+			trace('mods: $dir is for api ${entry.api.length > 0 ? entry.api : "(none)"}, this game needs 0.8.x');
+		return entry;
+	}
+
+	static function text(value:Dynamic, fallback:String):String
+	{
+		if (value == null)
+			return fallback;
+		var result = StringTools.trim(Std.string(value));
+		return result.length > 0 ? result : fallback;
+	}
+
+	// Same range Polymod checks for this game: >=0.8.0 <0.9.0
+	static function apiSupported(api:String):Bool
+	{
+		var parts = api.split("-")[0].split(".");
+		if (parts.length < 2)
+			return false;
+		var major = Std.parseInt(parts[0]);
+		var minor = Std.parseInt(parts[1]);
+		return major == 0 && minor == 8;
 	}
 
 	public static function save(list:Array<NativeModEntry>):Void

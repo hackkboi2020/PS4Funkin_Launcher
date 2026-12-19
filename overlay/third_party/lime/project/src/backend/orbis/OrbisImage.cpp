@@ -209,13 +209,7 @@ namespace lime
 			return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 		}
 
-		/**
-		 * Images packed on the PC by stage_assets.ps1: <name>.png.lzi next to <name>.png holds the RGBA pixels compressed
-		 * with LZ4, which decodes several times faster than PNG on the PS4 CPU. Images above 4096 pixels are stored at
-		 * reduced size and scaled back to their original size here (the GPU upload halves them again).
-		 *
-		 * Header (little endian): "LZI1", width, height, stored width, stored height, raw size, compressed size.
-		 */
+		// .lzi from the asset tool: "LZI1", w, h, stored w, stored h, raw size, packed size, then LZ4 RGBA
 		bool LoadPacked(const char *pngPath, ImageBuffer *imageBuffer)
 		{
 			char path[1024];

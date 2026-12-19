@@ -91,8 +91,7 @@ class ManifestResources
       if (first != "" && libraryEntries.exists(first)) libraryEntries.get(first).push(entry(path, path));
       else defaultEntries.push(entry(path, path));
 
-      // Paths.videos() asks for "videos:assets/videos/videos/<name>.mp4" (library folder + "videos/" + name), while the
-      // staged files may sit directly in assets/videos. Register that id too, pointing at the same file.
+      // Paths.videos() asks for videos/videos/<name>.mp4: register that id too
       if (first == "videos" && !StringTools.startsWith(rest, "videos/videos/"))
       {
         var alias = "assets/videos/videos/" + rest.substr("videos/".length);
@@ -217,7 +216,7 @@ class ManifestResources
     CrashLog.step("funkin: font " + Path.withoutDirectory(path) + " registered as " + names.join(", "));
   }
 
-  /** Family (1), full name (4) and typographic family (16) from a TrueType/OpenType "name" table, best first. */
+  // family, full name and typographic family from the font "name" table
   static function readFontNames(bytes:haxe.io.Bytes):Array<String>
   {
     inline function u16(p:Int):Int return (bytes.get(p) << 8) | bytes.get(p + 1);

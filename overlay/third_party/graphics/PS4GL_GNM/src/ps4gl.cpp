@@ -514,9 +514,7 @@ static bool LinkProgram( GLuint id, Program *p )
 	// атрибуты: вход VS k (по имени) -> номер массива вершин из glBindAttribLocation
 	p->nAttribs = (int)vs->ins.size();
 	if ( p->nAttribs > 16 ) return false;
-	// Funkin' Native: inputs without glBindAttribLocation get a location no bound input uses.
-	// Before, input k simply got location k, so OpenFL's "openfl_Alpha" (input 0) shared location 0 with
-	// "openfl_Position" (bound to 0) and read vertex positions as alpha: every color came out saturated.
+	// Funkin' Native: unbound inputs get a free location (openfl_Alpha used to share 0 with the position)
 	bool used[16] = {};
 	for ( int k = 0; k < p->nAttribs; k++ )
 	{
@@ -1021,8 +1019,7 @@ static GLint s_scissor[4] = { 0, 0, SCREEN_W, SCREEN_H };
 static GLenum s_frontFace = GL_CCW;
 struct Attrib { bool enabled = false; GLint size = 4; GLenum type = GL_FLOAT; GLboolean norm = 0; GLsizei stride = 0; GLuint buffer = 0; uintptr_t offset = 0; };
 static Attrib s_attr[16];
-// Funkin' Native: current value of each generic attribute (glVertexAttrib*), used when its array is
-// disabled. GL keeps it as context state, not in the VAO. Default (0, 0, 0, 1) as in GL.
+// Funkin' Native: current generic attribute values, default (0, 0, 0, 1)
 static float s_attrValue[16][4] = {
 	{ 0, 0, 0, 1 }, { 0, 0, 0, 1 }, { 0, 0, 0, 1 }, { 0, 0, 0, 1 }, { 0, 0, 0, 1 }, { 0, 0, 0, 1 }, { 0, 0, 0, 1 }, { 0, 0, 0, 1 },
 	{ 0, 0, 0, 1 }, { 0, 0, 0, 1 }, { 0, 0, 0, 1 }, { 0, 0, 0, 1 }, { 0, 0, 0, 1 }, { 0, 0, 0, 1 }, { 0, 0, 0, 1 }, { 0, 0, 0, 1 },
@@ -1148,8 +1145,7 @@ static void VSharpAttrib( uint32_t *d, const Attrib &a, const float *value )
 	Buffer *b = a.enabled ? FindBuffer( a.buffer ) : NULL;
 	if ( !b || !b->data )
 	{
-		// Funkin' Native: array disabled -> the attribute's current value (glVertexAttrib*), copied into
-		// this frame's upload memory (it can change between draws); stride 0 makes every vertex read it
+		// Funkin' Native: disabled array reads the current value (stride 0)
 		void *cur = value ? Upload( value, 16, 16 ) : NULL;
 		if ( !s_zero ) { s_zero = (float *)GpuAlloc( 256, 256 ); s_zero[0] = s_zero[1] = s_zero[2] = 0; s_zero[3] = 1; }
 		uint64_t za = (uint64_t)(uintptr_t)( cur ? cur : s_zero );
@@ -1268,8 +1264,7 @@ static uint32_t PrimType( GLenum mode )
 	return 4;
 }
 
-// Funkin' Native: one-time dump of every draw in frame 600 (title screen) to /data/ps4gl/log.txt,
-// to compare program inputs (attributes, uniforms, textures) with what OpenFL sends.
+// Funkin' Native: one-time draw dump at frame 600 to /data/ps4gl/log.txt
 static void DumpDraw( const Program *p, const Shader *vs, const Shader *ps, GLenum mode, GLsizei count, bool indexed, GLenum itype )
 {
 	static int s_dumped;
@@ -2339,8 +2334,7 @@ void glReleaseShaderCompiler( void ) {}
 void glValidateProgram( GLuint ) {}
 void glStencilMaskSeparate( GLenum, GLuint ) {}
 
-// Funkin' Native: generic vertex attribute values (OpenFL passes per-object alpha and color
-// transform this way). Missing components default to (0, 0, 0, 1).
+// Funkin' Native: generic attribute values (OpenFL alpha and color transform)
 static void SetAttribValue( GLuint i, GLfloat x, GLfloat y, GLfloat z, GLfloat w )
 {
 	if ( i >= 16 ) { GlError( GL_INVALID_VALUE ); return; }

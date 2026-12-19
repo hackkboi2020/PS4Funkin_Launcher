@@ -70,7 +70,7 @@ namespace
 	const Coefficients kBt709Full = {256, 0, 403, 48, 120, 475};
 	const Coefficients kBt601Full = {256, 0, 359, 88, 183, 454};
 
-	// ---- shared state --------------------------------------------------------------------------------------------
+	// shared state
 	std::mutex g_queueMutex;
 	std::deque<Picture> g_queue;
 	std::vector<std::vector<uint8_t>> g_pool;
@@ -478,7 +478,7 @@ namespace
 				continue;
 			}
 
-			// a short read is padded with silence: the clock keeps moving, so the picture never waits for late sound
+			// pad short reads with silence so the clock keeps moving
 			for (size_t i = got * 2; i < block.size(); ++i)
 				block[i] = 0;
 

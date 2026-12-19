@@ -78,12 +78,10 @@ class StallProfiler
     untyped __cpp__('
       gStallContext = hx::StackContext::getCurrent();
       char stackHere = 0;
-      // the main thread stack grows down from about here; game call chains stay well within 1 MB below it, and other
-      // thread stacks (this profiler included) are mapped right under it, so the window is kept tight
+      // the main thread stack grows down from here; other thread stacks sit right under it
       gStallStackHigh = &stackHere + 256 * 1024;
       gStallStackLow = &stackHere - 1024 * 1024;
-      // StackPosition records and their names live in the program image next to the statics of this file
-      // (the PS4 loads the program at 0x400000; nothing below that is part of it)
+      // StackPosition records live in the program image, loaded at 0x400000
       {
         const uintptr_t here = (uintptr_t)&gStallContext;
         const uintptr_t range = (uintptr_t)768 * 1024 * 1024;

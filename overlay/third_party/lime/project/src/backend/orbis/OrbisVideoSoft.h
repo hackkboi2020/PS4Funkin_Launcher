@@ -18,7 +18,7 @@ namespace softvideo
 		SOFT_ERROR = -1
 	};
 
-	// Opens the file and returns true when AvPlayer should not get it; reason gets a short explanation either way.
+	// true when the file should skip AvPlayer; reason says why
 	bool ShouldUse(const char *path, char *reason, int reasonSize);
 
 	bool Open(const char *path, bool bgra);

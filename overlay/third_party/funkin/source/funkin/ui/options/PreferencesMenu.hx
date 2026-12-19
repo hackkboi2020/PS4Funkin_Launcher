@@ -82,9 +82,7 @@ class PreferencesMenu extends Page<OptionsState.OptionsMenuPageName>
     #end
   }
 
-  /**
-   * Create the description for preferences.
-   */
+  // Create the description for preferences
   function createPrefDescription():Void
   {
     itemDescBox.makeSolidColor(1, 1, FlxColor.BLACK);
@@ -103,9 +101,7 @@ class PreferencesMenu extends Page<OptionsState.OptionsMenuPageName>
     itemDescBox.updateHitbox();
   }
 
-  /**
-   * Create the menu items for each of the preferences.
-   */
+  // Create the menu items for each of the preferences
   function createPrefItems():Void
   {
     #if FEATURE_NAUGHTYNESS
@@ -193,8 +189,14 @@ class PreferencesMenu extends Page<OptionsState.OptionsMenuPageName>
       NativeSettings.mouse = value;
       NativeSettings.save();
     }, NativeSettings.mouse);
+    createNativeChoice('Left Trigger', 'Press L2 as a note. Uses the d-pad binds from Controls.', NativeSettings.NOTE_KEYS,
+      () -> NativeSettings.l2Note, (value) -> { NativeSettings.l2Note = value; });
+    createNativeChoice('Right Trigger', 'Press R2 as a note. Uses the d-pad binds from Controls.', NativeSettings.NOTE_KEYS,
+      () -> NativeSettings.r2Note, (value) -> { NativeSettings.r2Note = value; });
+    createNativeChoice('Space Button', 'The button that works as the Space bar, for mods with Space mechanics.', NativeSettings.SPACE_BUTTONS,
+      () -> NativeSettings.spaceButton, (value) -> { NativeSettings.spaceButton = value; });
     #if FEATURE_DEBUG_DISPLAY
-    // note: technically we can do DebugDisplayMode.Advanced => DebugDisplayMode.Advanced, etc. here, but that's a bit headache inducing.
+
     createPrefItemEnum('Debug Display', 'When enabled, FPS and other debug stats are displayed.', [
       "Advanced" => DebugDisplayMode.Advanced,
       "Simple" => DebugDisplayMode.Simple,
@@ -273,6 +275,29 @@ class PreferencesMenu extends Page<OptionsState.OptionsMenuPageName>
     #end
   }
 
+  // A list of values shown in order (an enum item would cycle them in map order)
+  function createNativeChoice(prefName:String, prefDesc:String, values:Array<String>, current:Void->String, apply:String->Void):Void
+  {
+    var index = values.indexOf(current());
+    if (index < 0) index = 0;
+    createPrefItemNumber(prefName, prefDesc, function(value:Float)
+    {
+      apply(values[Std.int(value)]);
+      NativeSettings.save();
+    }, (value:Float) -> label(values[Std.int(value)]), index, 0, values.length - 1, 1, 0);
+  }
+
+  static function label(value:String):String
+  {
+    return switch (value)
+    {
+      case 'off': 'Off';
+      case 'l1', 'r1', 'l2', 'r2', 'l3', 'r3': value.toUpperCase();
+      case 'touchpad': 'Touchpad';
+      default: value.charAt(0).toUpperCase() + value.substr(1);
+    }
+  }
+
   override function update(elapsed:Float):Void
   {
     super.update(elapsed);
@@ -314,14 +339,9 @@ class PreferencesMenu extends Page<OptionsState.OptionsMenuPageName>
     });
   }
 
-  // - Preference item creation methods -
-  // Should be moved into a separate PreferenceItems class but you can't access PreferencesMenu.items and PreferencesMenu.preferenceItems from outside.
+  // preference item creation
 
-  /**
-   * Creates a pref item that works with booleans
-   * @param onChange Gets called every time the player changes the value; use this to apply the value
-   * @param defaultValue The value that is loaded in when the pref item is created (usually your Preferences.settingVariable)
-   */
+  // checkbox item
   function createPrefItemCheckbox(prefName:String, prefDesc:String, onChange:Bool->Void, defaultValue:Bool, available:Bool = true):Void
   {
     var checkbox:CheckboxPreferenceItem = new CheckboxPreferenceItem(funkin.ui.FullScreenScaleMode.gameNotchSize.x, 120 * (items.length - 1 + 1),
@@ -338,16 +358,7 @@ class PreferencesMenu extends Page<OptionsState.OptionsMenuPageName>
     preferenceDesc.push(prefDesc);
   }
 
-  /**
-   * Creates a pref item that works with general numbers
-   * @param onChange Gets called every time the player changes the value; use this to apply the value
-   * @param valueFormatter Will get called every time the game needs to display the float value; use this to change how the displayed value looks
-   * @param defaultValue The value that is loaded in when the pref item is created (usually your Preferences.settingVariable)
-   * @param min Minimum value (example: 0)
-   * @param max Maximum value (example: 10)
-   * @param step The value to increment/decrement by (default = 0.1)
-   * @param precision Rounds decimals up to a `precision` amount of digits (ex: 4 -> 0.1234, 2 -> 0.12)
-   */
+  // number item
   function createPrefItemNumber(prefName:String, prefDesc:String, onChange:Float->Void, ?valueFormatter:Float->String, defaultValue:Float, min:Float,
       max:Float, step:Float = 0.1, precision:Int):Void
   {
@@ -358,13 +369,7 @@ class PreferencesMenu extends Page<OptionsState.OptionsMenuPageName>
     preferenceDesc.push(prefDesc);
   }
 
-  /**
-   * Creates a pref item that works with number percentages
-   * @param onChange Gets called every time the player changes the value; use this to apply the value
-   * @param defaultValue The value that is loaded in when the pref item is created (usually your Preferences.settingVariable)
-   * @param min Minimum value (default = 0)
-   * @param max Maximum value (default = 100)
-   */
+  // percentage item
   function createPrefItemPercentage(prefName:String, prefDesc:String, onChange:Int->Void, defaultValue:Int, min:Int = 0, max:Int = 100):Void
   {
     var newCallback = function(value:Float)
@@ -382,12 +387,7 @@ class PreferencesMenu extends Page<OptionsState.OptionsMenuPageName>
     preferenceDesc.push(prefDesc);
   }
 
-  /**
-   * Creates a pref item that works with enums
-   * @param values Maps enum values to display strings _(ex: `NoteHitSoundType.PingPong => "Ping pong"`)_
-   * @param onChange Gets called every time the player changes the value; use this to apply the value
-   * @param defaultValue The value that is loaded in when the pref item is created (usually your Preferences.settingVariable)
-   */
+  // enum item
   function createPrefItemEnum<T>(prefName:String, prefDesc:String, values:Map<String, T>, onChange:String->T->Void, defaultKey:String):Void
   {
     var item = new EnumPreferenceItem<T>(funkin.ui.FullScreenScaleMode.gameNotchSize.x, (120 * items.length) + 30, prefName, values, defaultKey, onChange);

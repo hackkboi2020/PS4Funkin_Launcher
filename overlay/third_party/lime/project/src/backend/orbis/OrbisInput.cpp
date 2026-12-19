@@ -17,7 +17,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
+// USB keyboard and mouse
 extern "C" int OrbisInputDlsym(int handle, const char *symbol, void **address) __asm__("sceKernelDlsym");
 
 namespace lime
@@ -96,9 +98,6 @@ namespace lime
 				event->timestamp = Timestamp();
 				GamepadEvent::Dispatch(event);
 			}
-
-
-			// ---- USB keyboard and mouse ------------------------------------------------------------------------------
 
 			const int WINDOW_ID = 1;
 
@@ -197,8 +196,35 @@ namespace lime
 			MouseOpenFn g_mouseOpen = nullptr;
 			MouseCloseFn g_mouseClose = nullptr;
 			MouseReadFn g_mouseReadFn = nullptr;
-			bool g_keyboardEnabled = true;
-			bool g_mouseEnabled = true;
+			bool g_keyboardEnabled = false;
+			bool g_mouseEnabled = false;
+
+			// controller buttons that press a key
+			enum
+			{
+				VIRTUAL_L2 = 0,
+				VIRTUAL_R2 = 1,
+				VIRTUAL_SPACE = 2,
+				VIRTUAL_COUNT = 3
+			};
+
+			struct VirtualKey
+			{
+				unsigned int mask;
+				int usage;
+				bool down;
+			};
+
+			// L2/R2 bits
+			const unsigned int kPadL2 = 0x0100;
+			const unsigned int kPadR2 = 0x0200;
+
+			VirtualKey g_virtual[VIRTUAL_COUNT] = {};
+			unsigned int g_noteMask[2] = {0, 0};
+			unsigned int g_noteButton[2] = {0, 0};
+			unsigned int g_spaceMask = 0;
+			char g_configText[512] = {0};
+			uint64_t g_configCheckUs = 0;
 			bool g_devicesSuspended = false;
 			int g_keyboardUser = 0;
 			uint64_t g_keyboardRetryUs = 0;
@@ -250,7 +276,7 @@ namespace lime
 				return address;
 			}
 
-			// USB HID usage to Lime key code (SDL layout: printable keys use their US character, the rest 0x40000000 | usage).
+			// USB HID usage to Lime key code
 			int KeyCodeFromUsage(int usage)
 			{
 				if (usage >= 0x04 && usage <= 0x1D)
@@ -448,28 +474,148 @@ namespace lime
 				}
 			}
 
-			/**
-			 * /data/FridayNative/input_config.txt turns the USB devices off, one setting per line:
-			 *   keyboard=0
-			 *   mouse=0
-			 */
-			void ReadInputConfig()
+			// input_config.txt, written by Options > Preferences
+			const char *kConfigPath = "/data/FridayNative/input_config.txt";
+
+			// notes go through the d-pad, so they use the same timing path as the controller
+			unsigned int NoteButton(const char *value)
 			{
-				FILE *file = fopen("/data/FridayNative/input_config.txt", "r");
+				if (strncmp(value, "left", 4) == 0) return ORBIS_PAD_BUTTON_LEFT;
+				if (strncmp(value, "down", 4) == 0) return ORBIS_PAD_BUTTON_DOWN;
+				if (strncmp(value, "up", 2) == 0) return ORBIS_PAD_BUTTON_UP;
+				if (strncmp(value, "right", 5) == 0) return ORBIS_PAD_BUTTON_RIGHT;
+				return 0;
+			}
+
+			unsigned int ButtonMask(const char *value)
+			{
+				if (strncmp(value, "l1", 2) == 0) return ORBIS_PAD_BUTTON_L1;
+				if (strncmp(value, "r1", 2) == 0) return ORBIS_PAD_BUTTON_R1;
+				if (strncmp(value, "l2", 2) == 0) return kPadL2;
+				if (strncmp(value, "r2", 2) == 0) return kPadR2;
+				if (strncmp(value, "l3", 2) == 0) return ORBIS_PAD_BUTTON_L3;
+				if (strncmp(value, "r3", 2) == 0) return ORBIS_PAD_BUTTON_R3;
+				if (strncmp(value, "touchpad", 8) == 0) return ORBIS_PAD_BUTTON_TOUCH_PAD;
+				return 0;
+			}
+
+			void SendVirtualKey(int usage, bool down)
+			{
+				if (!KeyEvent::callback)
+				{
+					return;
+				}
+
+				g_keyEvent.type = down ? KEY_DOWN : KEY_UP;
+				g_keyEvent.keyCode = (double)KeyCodeFromUsage(usage);
+				g_keyEvent.modifier = Modifiers();
+				g_keyEvent.windowID = WINDOW_ID;
+				g_keyEvent.timestamp = (double)sceKernelGetProcessTime() / 1000.0;
+				KeyEvent::Dispatch(&g_keyEvent);
+			}
+
+			void ReleaseVirtualKeys()
+			{
+				for (VirtualKey &key : g_virtual)
+				{
+					if (key.down)
+					{
+						SendVirtualKey(key.usage, false);
+						key.down = false;
+					}
+				}
+			}
+
+			// whole file in one string, used to see when Preferences changed it
+			void ConfigText(char *out, size_t size)
+			{
+				out[0] = 0;
+				FILE *file = fopen(kConfigPath, "r");
+				if (!file)
+					return;
+				const size_t count = fread(out, 1, size - 1, file);
+				out[count] = 0;
+				fclose(file);
+			}
+
+			void ReadInputConfig(bool startup)
+			{
+				struct stat info;
+				if (stat(kConfigPath, &info) != 0)
+				{
+					if (startup)
+						ORBIS_INFO("input config: none, keyboard off, mouse off, no extra buttons");
+					return;
+				}
+
+				ConfigText(g_configText, sizeof(g_configText));
+				FILE *file = fopen(kConfigPath, "r");
 				if (!file)
 					return;
 
+				ReleaseVirtualKeys();
+				unsigned int l2 = 0, r2 = 0;
+				unsigned int space = 0;
 				char line[128];
+
 				while (fgets(line, sizeof(line), file))
 				{
-					if (strncmp(line, "keyboard=0", 10) == 0)
-						g_keyboardEnabled = false;
-					else if (strncmp(line, "mouse=0", 7) == 0)
-						g_mouseEnabled = false;
+					if (startup && strncmp(line, "keyboard=", 9) == 0)
+						g_keyboardEnabled = line[9] == '1';
+					else if (startup && strncmp(line, "mouse=", 6) == 0)
+						g_mouseEnabled = line[6] == '1';
+					else if (strncmp(line, "l2=", 3) == 0)
+						l2 = NoteButton(line + 3);
+					else if (strncmp(line, "r2=", 3) == 0)
+						r2 = NoteButton(line + 3);
+					else if (strncmp(line, "space=", 6) == 0)
+						space = ButtonMask(line + 6);
 				}
 
 				fclose(file);
-				ORBIS_INFO("input config: keyboard %s, mouse %s", g_keyboardEnabled ? "on" : "off", g_mouseEnabled ? "on" : "off");
+
+				// Space wins over a note on the same trigger
+				g_noteMask[0] = (l2 && space != kPadL2) ? kPadL2 : 0u;
+				g_noteButton[0] = l2;
+				g_noteMask[1] = (r2 && space != kPadR2) ? kPadR2 : 0u;
+				g_noteButton[1] = r2;
+				g_spaceMask = space;
+				g_virtual[VIRTUAL_L2] = {0u, 0, false};
+				g_virtual[VIRTUAL_R2] = {0u, 0, false};
+				g_virtual[VIRTUAL_SPACE] = {space, space ? 0x2C : 0, false};
+
+				if (startup)
+					ORBIS_INFO("input config: keyboard %s, mouse %s", g_keyboardEnabled ? "on" : "off", g_mouseEnabled ? "on" : "off");
+				ORBIS_INFO("input config: L2 note 0x%X, R2 note 0x%X, Space button 0x%X", g_noteMask[0] ? l2 : 0, g_noteMask[1] ? r2 : 0, space);
+			}
+
+			void CheckInputConfig()
+			{
+				const uint64_t now = sceKernelGetProcessTime();
+				if (now < g_configCheckUs)
+					return;
+				g_configCheckUs = now + 500000ull;
+
+				// compares the text, not the file time, so every change in Preferences is picked up
+				char text[512];
+				ConfigText(text, sizeof(text));
+				if (strcmp(text, g_configText) != 0)
+					ReadInputConfig(false);
+			}
+
+			void UpdateVirtualKeys(unsigned int buttons)
+			{
+				for (VirtualKey &key : g_virtual)
+				{
+					if (!key.mask || !key.usage)
+						continue;
+					const bool down = (buttons & key.mask) != 0;
+					if (down != key.down)
+					{
+						key.down = down;
+						SendVirtualKey(key.usage, down);
+					}
+				}
 			}
 
 			void KeyboardInit()
@@ -515,7 +661,7 @@ namespace lime
 
 				g_keyboardOpen = rc >= 0;
 
-				// 0x80BC0008 at startup: the IME service is not ready for the title yet. Retry once a second from the main loop.
+				// IME not ready yet: retry from the main loop
 				if (!g_keyboardOpen)
 				{
 					g_keyboardRetryUs = sceKernelGetProcessTime() + 1000000;
@@ -705,7 +851,7 @@ namespace lime
 
 			if (g_keyboardEnabled && g_imeOpen)
 			{
-				// reopened from the main loop in 1 s, like after a keyboard disconnect
+				// reopen from the main loop
 				g_keyboardRetryUs = sceKernelGetProcessTime() + 1000000;
 			}
 
@@ -733,7 +879,7 @@ namespace lime
 
 			g_pad = scePadOpen(g_user, 0, 0, NULL);
 
-			ReadInputConfig();
+			ReadInputConfig(true);
 			KeyboardInit();
 			MouseInit();
 
@@ -757,7 +903,7 @@ namespace lime
 				param.handler = OnImeEvent;
 				static int attempts = 0;
 
-				// After an abort the old keyboard session is still registered (0x80BC0001 on every reopen): close it first.
+				// close the old session before reopening
 				if (g_imeClose)
 				{
 					const int closed = g_imeClose(g_keyboardUser);
@@ -779,8 +925,7 @@ namespace lime
 
 				g_keyboardOpen = rc >= 0;
 
-				// Failed opens back off: 1 s, 2 s, 4 s ... up to 30 s, so a console with no keyboard does not keep the IME
-				// service busy. A successful open resets the delay.
+				// back off on failure
 				static int failures = 0;
 
 				if (g_keyboardOpen)
@@ -848,6 +993,7 @@ namespace lime
 
 				if (!connected)
 				{
+					ReleaseVirtualKeys();
 					g_buttons = 0;
 					memset(g_axes, 0, sizeof(g_axes));
 					return;
@@ -859,7 +1005,38 @@ namespace lime
 				return;
 			}
 
-			const unsigned int buttons = data.buttons;
+			CheckInputConfig();
+
+			// L2/R2 from the analog values, which name each trigger, with a little hysteresis
+			static unsigned int triggers = 0;
+			const unsigned int l2Value = data.analogButtons.l2;
+			const unsigned int r2Value = data.analogButtons.r2;
+			unsigned int nextTriggers = 0;
+			if (l2Value >= 100 || ((triggers & kPadL2) && l2Value >= 40))
+				nextTriggers |= kPadL2;
+			if (r2Value >= 100 || ((triggers & kPadR2) && r2Value >= 40))
+				nextTriggers |= kPadR2;
+
+			static int triggerLogs = 0;
+			if (nextTriggers != triggers && triggerLogs < 8)
+			{
+				++triggerLogs;
+				ORBIS_INFO("input: triggers L2 %u R2 %u, raw bits 0x%X", l2Value, r2Value, data.buttons & (kPadL2 | kPadR2));
+			}
+			triggers = nextTriggers;
+
+			const unsigned int raw = (data.buttons & ~(kPadL2 | kPadR2)) | triggers;
+			UpdateVirtualKeys(raw);
+
+			// the Space button is not also a controller button, so the touch pad no longer resets the song
+			unsigned int buttons = raw & ~g_spaceMask;
+
+			for (int i = 0; i < 2; ++i)
+			{
+				if (g_noteMask[i] && (raw & g_noteMask[i]))
+					buttons |= g_noteButton[i];
+			}
+
 			const unsigned int changed = buttons ^ g_buttons;
 
 			if (changed)

@@ -164,8 +164,7 @@ extern "C" int OrbisVideoDlsym(int handle, const char *symbol, void **address) _
 extern "C" int sceSysmoduleLoadModule(uint16_t id);
 #endif
 
-// libSceAvPlayer is not loaded for a homebrew title by default: calling its import stubs without the module ends the
-// process on the spot (no signal, CE-34878). The module is loaded here on first use and every function is taken from it.
+// libSceAvPlayer is not loaded by default: load it on first use
 #define ORBIS_AVPLAYER_FUNCTIONS(X)                                                                                         \
 	X(sceAvPlayerInit)                                                                                                     \
 	X(sceAvPlayerAddSource)                                                                                                \
@@ -513,7 +512,7 @@ namespace
 		free(memory);
 	}
 
-	// decoded frames are written by the hardware decoder: GPU-visible direct memory, CPU-cached (onion) for the NV12 read
+	// hardware decoder output: direct memory, onion for the CPU read
 	void *AllocateTexture(void *, uint32_t alignment, uint32_t size)
 	{
 		size_t align = alignment < kDirectPage ? kDirectPage : alignment;
@@ -739,7 +738,7 @@ namespace
 		return true;
 	}
 
-	// Detaches the player under g_mutex; the caller closes it with ClosePlayer after releasing the lock.
+	// detaches the player under g_mutex; close it after releasing the lock
 	SceAvPlayerHandle TakePlayer()
 	{
 		std::lock_guard<std::mutex> lock(g_mutex);
@@ -748,7 +747,7 @@ namespace
 		return player;
 	}
 
-	// AvPlayer calls deallocate/deallocateTexture from inside Stop/Close: never call this with g_mutex held.
+	// AvPlayer frees from inside Stop/Close: never hold g_mutex here
 	void ClosePlayer(SceAvPlayerHandle player)
 	{
 		if (!player)
@@ -814,7 +813,7 @@ extern "C"
 		init.autoStart = true;
 		init.defaultLanguage = "eng";
 
-		// A "<name>.ps4.mp4" copy written by scripts\convert_videos.ps1 is made for AvPlayer: use it when it exists.
+		// prefer the <name>.ps4.mp4 copy from convert_videos.ps1
 		char converted[1024];
 		bool hasCopy = false;
 		const char *dot = strrchr(path, '.');
@@ -924,7 +923,7 @@ extern "C"
 		return 1;
 	}
 
-	// Copies the newest decoded frame into rgba (width * height * 4 bytes). Returns 1 when a frame was copied.
+	// copies the newest frame into rgba, returns 1 on success
 	int orbis_video_frame(unsigned char *rgba, int capacity)
 	{
 		if (g_soft)
@@ -990,7 +989,7 @@ extern "C"
 		return g_soft ? lime::orbis::softvideo::Height() : g_height;
 	}
 
-	// Polls the decoder until the first frame size is known (frame data is dropped). Returns 1 when the size is known.
+	// polls until the first frame size is known, returns 1 when it is
 	int orbis_video_probe()
 	{
 		if (g_soft)

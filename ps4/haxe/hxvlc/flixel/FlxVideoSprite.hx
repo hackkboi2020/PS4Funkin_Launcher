@@ -4,9 +4,7 @@ import flixel.FlxSprite;
 import flixel.graphics.FlxGraphic;
 import hxvlc.openfl.Video;
 
-/**
- * PS4 stand-in for hxvlc's FlxVideoSprite: a FlxSprite that shows the frames of a Video.
- */
+// PS4 stand-in for hxvlc's FlxVideoSprite
 class FlxVideoSprite extends FlxSprite
 {
   public var bitmap(default, null):Null<Video>;

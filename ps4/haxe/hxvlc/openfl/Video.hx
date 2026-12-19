@@ -3,12 +3,7 @@ package hxvlc.openfl;
 import lime.app.Event;
 import openfl.display.BitmapData;
 
-/**
- * PS4 stand-in for hxvlc's Video, with the part of the API Funkin' uses.
- * Decoding runs in the Lime Orbis backend (OrbisVideo.cpp, system AvPlayer): frames arrive as RGBA in
- * bitmapData, audio goes to its own AudioOut port.
- * One video plays at a time, which is all Funkin' needs (cutscenes, attract screen, character select intro).
- */
+// PS4 stand-in for hxvlc's Video, decoded by the Orbis backend (AvPlayer)
 @:cppFileCode('
 extern "C" {
   int orbis_video_open(const char *path);

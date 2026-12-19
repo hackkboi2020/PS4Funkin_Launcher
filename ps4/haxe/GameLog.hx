@@ -3,6 +3,7 @@ package;
 import sys.FileSystem;
 import sys.io.File;
 import sys.io.FileOutput;
+import sys.thread.Mutex;
 
 class GameLog
 {
@@ -15,6 +16,8 @@ class GameLog
   static var hook:Null<Dynamic->?haxe.PosInfos->Void> = null;
   static var previous:Null<Dynamic->?haxe.PosInfos->Void> = null;
   static final ansi = ~/\x1b\[[0-9;]*m/g;
+  // the stall profiler writes from its own thread
+  static final lock:Mutex = new Mutex();
 
   public static function isOpen():Bool
   {
@@ -57,12 +60,18 @@ class GameLog
     var stamp = "[" + pad(Std.int(ms / 3600000), 2) + ":" + pad(Std.int(ms / 60000) % 60, 2) + ":" + pad(Std.int(ms / 1000) % 60, 2) + "."
       + pad(ms % 1000, 3) + "] [" + StringTools.rpad(level, " ", 5) + "] ";
 
+    var line = stamp + message + "\n";
+    lock.acquire();
     try
     {
-      output.writeString(stamp + message + "\n");
-      output.flush();
+      if (output != null)
+      {
+        output.writeString(line);
+        output.flush();
+      }
     }
     catch (e:Dynamic) {}
+    lock.release();
   }
 
   public static function hookTrace():Void
@@ -76,7 +85,7 @@ class GameLog
     {
       var text = ansi.replace(haxe.Log.formatOutput(value, infos), "");
       var level = levelOf(text);
-      // release builds (-D funkin_native_release) keep only warnings and errors from trace()
+      // release builds keep only warnings and errors
       #if funkin_native_release
       if (level != "INFO" || keepInRelease(text)) write(level, text);
       #else
@@ -87,7 +96,7 @@ class GameLog
     haxe.Log.trace = hook;
   }
 
-  /** Traces about cutscenes, dialogue and the countdown are kept in release builds too (story mode diagnostics). */
+  // traces kept in release builds too
   static final RELEASE_KEYWORDS:Array<String> = ["cutscene", "dialogue", "conversation", "countdown", "started song", ".hxc", "polymod"];
 
   static function keepInRelease(text:String):Bool

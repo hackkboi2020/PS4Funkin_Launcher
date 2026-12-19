@@ -21,6 +21,9 @@ import js.Browser;
 import sys.io.Process;
 #end
 
+/**
+	Access operating system level settings and operations.
+**/
 @:access(lime._internal.backend.native.NativeCFFI)
 @:access(lime.system.Display)
 @:access(lime.system.DisplayMode)
@@ -36,30 +39,66 @@ extern "C" {
 #end
 class System
 {
+	/**
+		Determines if the screen saver is allowed to start or not.
+	**/
 	public static var allowScreenTimeout(get, set):Bool;
 
+	/**
+		The path to the directory where the application is installed, along with
+		its supporting files. In many cases, this directory is read-only, and
+		attempts to write to files, create new files, or delete files in this
+		directory are likely fail.
+	**/
 	public static var applicationDirectory(get, never):String;
 
+	/**
+		The application's dedicated storage directory, which unique to each
+		application and user. Useful for storing settings on a user-specific
+		and application-specific basis.
+
+		This directory may or may not be removed when the application is
+		uninstalled, and it depends on the platform and installer technology
+		that is used.
+	**/
 	public static var applicationStorageDirectory(get, never):String;
 
+	/**
+		The path to the directory containing the user's desktop.
+	**/
 	public static var desktopDirectory(get, never):String;
 
 	public static var deviceModel(get, never):String;
 	public static var deviceVendor(get, never):String;
 	public static var disableCFFI:Bool;
 
+	/**
+		The path to the directory containing the user's documents.
+	**/
 	public static var documentsDirectory(get, never):String;
 
+	/**
+		The platform's default endianness for bytes.
+	**/
 	public static var endianness(get, never):Endian;
 
+	/**
+		The path to the directory where fonts are installed.
+	**/
 	public static var fontsDirectory(get, never):String;
 
+	/**
+		The number of available video displays.
+	**/
 	public static var numDisplays(get, never):Int;
 
 	public static var platformLabel(get, never):String;
 	public static var platformName(get, never):String;
 	public static var platformVersion(get, never):String;
 
+	/**
+		The path to the user's home directory.
+	**/
 	public static var userDirectory(get, never):String;
 
 	@:noCompletion private static var __applicationDirectory:String;
@@ -140,7 +179,21 @@ class System
 	#end
 
 	#if (!lime_doc_gen || sys)
-	
+	/**
+		Attempts to exit the application. Dispatches `onExit`, and will not
+		exit if the event is canceled. When exiting using this method, Lime will
+		gracefully shut down a number of subsystems, including (but not limited
+		to) audio, graphics, timers, and game controllers.
+
+		To properly exit a Lime application, it's best to call Lime's
+		`System.exit()` instead of calling Haxe's built-in `Sys.exit()`. When
+		targeting native platforms especially, Lime's is built on C++ libraries
+		that expose functions to clean up resources properly on exit. Haxe's
+		`Sys.exit()` exits immediately without giving Lime a chance to clean
+		things up. With that in mind, the proper and correct way to exit a Lime
+		app is by calling `lime.system.System.exit()`, and to avoid using
+		`Sys.exit()`.
+	**/
 	public static function exit(code:Int):Void
 	{
 		var currentApp = Application.current;
@@ -168,6 +221,9 @@ class System
 	}
 	#end
 
+	/**
+		Returns information about the video display with the specified ID.
+	**/
 	public static function getDisplay(id:Int):Display
 	{
 		#if orbis // orbis:display
@@ -284,6 +340,9 @@ class System
 		#end
 	}
 
+	/**
+		The system theme, if it can be detected.
+	**/
 	public static function getTheme():Theme
 	{
 		#if (js || electron)
@@ -315,6 +374,11 @@ class System
 	}
 	#end
 
+	/**
+		Opens a file with the system default application.
+
+		In a web browser, opens a URL with target `_blank`.
+	**/
 	public static function openFile(path:String):Void
 	{
 		if (path != null)
@@ -333,6 +397,9 @@ class System
 		}
 	}
 
+	/**
+		Opens a URL with the specified target web browser window.
+	**/
 	public static function openURL(url:String, target:String = "_blank"):Void
 	{
 		if (url != null)

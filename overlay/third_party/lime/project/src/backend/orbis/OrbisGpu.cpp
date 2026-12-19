@@ -31,7 +31,7 @@ extern "C" int OrbisLimeGetFlipStatus(int handle, OrbisVideoOutFlipStatus *statu
 extern "C" void OrbisLimeBlitFramebuffer(GLint srcX0, GLint srcY0, GLint srcX1, GLint srcY1, GLint dstX0, GLint dstY0, GLint dstX1, GLint dstY1,
 	GLbitfield mask, GLenum filter) __asm__("glBlitFramebuffer");
 
-// hxcpp garbage collector (cpp.vm.Gc.run) and Lime's queue of GL objects whose Haxe owners were collected
+// hxcpp GC and Lime's queue of collected GL objects
 void __hxcpp_collect(bool inMajor);
 namespace lime
 {
@@ -61,8 +61,7 @@ namespace lime
 
 			struct GpuConfig
 			{
-				// no ORBIS_PGL_FLAGS_USE_FLEXIBLE_MEMORY: with it, textures come from the small flexible pool and large
-				// atlases fail with GL_OUT_OF_MEMORY at ~150 MB; without it they use the 512 MB video pool
+				// no flexible memory flag: large atlases need the 512 MB video pool
 				uint32_t flags = ORBIS_PGL_FLAGS_USE_COMPOSITE_EXT | 0x60;
 				int processOrder = 1;
 				uint64_t systemShared = 128 * MB;
@@ -271,11 +270,7 @@ namespace lime
 				return false;
 			}
 
-			/**
-			 * Diagnostics for a title that runs as a game (param.sfo CATEGORY "gd"): there eglGetDisplay fails with the
-			 * configuration that works for "gde". Reports the process environment and tries other Piglet settings, one
-			 * after another, logging each result; the first one that yields a display is kept.
-			 */
+			// "gd" package diagnostics: tries other Piglet settings until eglGetDisplay works
 			EGLDisplay ProbePigletConfigurations(OrbisPglConfig base)
 			{
 				size_t flexible = 0;
@@ -939,9 +934,7 @@ namespace lime
 			return g_bufferCount > 0 ? g_displayFramebuffers[g_current] : 0;
 		}
 #else // LIME_ORBIS_GNM
-		// GPU through PS4GL_GNM (MIT, github.com/markabrazuk336-maker/PS4GL_GNM): an OpenGL ES style driver on GNM.
-		// It runs in a "gd" (game) package, where Piglet does not start, and gets a much larger video pool than
-		// Piglet's fixed 512 MB. ps4glInit opens VideoOut (1920x1080, 3 buffers, vsync) and owns presentation.
+		// PS4GL_GNM (MIT): OpenGL ES style driver on GNM, owns VideoOut and presentation
 		namespace
 		{
 			const char *kConfigPath = "/data/FridayNative/gpu_config.txt";
@@ -959,7 +952,7 @@ namespace lime
 			uint64_t g_statPresent = 0;
 			uint64_t g_statStart = 0;
 
-			// gpu_config.txt: "gnm_video_pool = 1536M" sets the video pool (other keys belong to the Piglet build)
+			// gpu_config.txt: gnm_video_pool = 1536M
 			void LoadGnmConfig()
 			{
 				FILE *file = fopen(kConfigPath, "r");
@@ -1249,8 +1242,7 @@ namespace lime
 
 		namespace
 		{
-			// Live texture memory as seen through the Lime GL bindings (level 0 of 2D textures).
-			// OpenFL frees a texture only when its GL object is collected, so this shows how close Piglet's video pool is to full.
+			// live texture memory (level 0 of 2D textures)
 			std::map<GLuint, uint64_t> g_textureBytes;
 			uint64_t g_textureTotal = 0;
 			uint64_t g_texturePeak = 0;
@@ -1349,7 +1341,7 @@ namespace lime
 
 		void GpuTextureBegin()
 		{
-			// errors left by earlier calls (uniforms without a program, for example) must not be blamed on the upload
+			// clear errors left by earlier calls
 			for (int i = 0; i < 8 && glGetError() != GL_NO_ERROR; ++i)
 			{
 			}
@@ -1360,14 +1352,11 @@ namespace lime
 		static uint64_t g_lastCollectFreed = 0;
 		static int g_collectLogs = 0;
 
-		// OpenFL frees a texture only when the Haxe object that owns it is collected, and the Haxe collector runs on
-		// Haxe allocations, not on video memory. Textures dropped by the game (render textures recreated at a new size,
-		// sprites of a finished cutscene) can fill the video pool before the next collection. When an upload runs out
-		// of video memory, a major collection is run and Lime deletes the collected textures right away.
+		// out of video memory: run a major GC so Lime frees collected textures
 		static void CollectGarbageTextures()
 		{
 			const uint64_t now = sceKernelGetProcessTime();
-			// a burst of failing uploads collects once; again only after 2 s, or at once if the last pass freed memory
+			// one collection per burst, then wait 2 s unless the last one freed memory
 			if (g_lastCollect != 0 && now - g_lastCollect < 2000000 && g_lastCollectFreed < 8u * 1024u * 1024u)
 				return;
 
@@ -1394,9 +1383,7 @@ namespace lime
 		void GpuTextureRetry(unsigned int target, int level, int internalformat, int width, int height, int border, unsigned int format,
 			unsigned int type, const void *data)
 		{
-			// Piglet's video pool is fixed and fragments: a large upload can fail with GL_OUT_OF_MEMORY while plenty is free.
-			// First let pending frees complete, then fall back to halved copies. Texture coordinates are normalized, so a
-			// smaller texture still maps onto the same sprite (only sharpness is lost).
+			// the pool fragments: wait for pending frees, then fall back to halved copies
 			g_retryWidth = 0;
 			g_retryHeight = 0;
 			g_lastInternalFormat = internalformat;
@@ -1404,8 +1391,7 @@ namespace lime
 
 			GLint maxSize = 4096;
 			glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxSize);
-			// Piglet reports GL_MAX_TEXTURE_SIZE 8192 but rejects 8192-wide RGBA uploads (128 MB in one block) with
-			// GL_INVALID_VALUE, so large textures are treated as oversized from 4096 up, whatever the reported limit.
+			// 8192-wide RGBA uploads fail, so 4096 and up counts as oversized
 #ifndef LIME_ORBIS_GNM
 			if (maxSize > 4096)
 				maxSize = 4096;
@@ -1448,10 +1434,7 @@ namespace lime
 				error = glGetError();
 			}
 
-			// OpenFL allocates a texture with no pixels first (RectangleTexture) and uploads the image afterwards. An empty
-			// allocation above the size limit is halved the same way, so the image upload that follows (halved by the loop
-			// above) still fits it. Empty allocations within the limit are render targets (camera buffers, filters): those
-			// are never shrunk, because the game draws into them at full size and the picture would come out zoomed.
+			// empty allocations above the limit are halved too; render targets are never shrunk
 			while (error != GL_NO_ERROR && !data && oversized && (error == GL_OUT_OF_MEMORY || error == GL_INVALID_VALUE) &&
 				(w > maxSize || h > maxSize))
 			{
@@ -1537,13 +1520,7 @@ namespace lime
 			return value > 0 && (value & (value - 1)) == 0;
 		}
 
-		// Piglet's video pool is 512 MB and heavy stages fill it (the SSERAFIM week reaches 400 MB, and the game over
-		// sprite then fails to load). OpenFL allocates every image empty and fills it with one full-size glTexSubImage2D;
-		// render targets never get such an upload, so only images are stored at half size here:
-		//  - stage art wider or taller than 2048 and above 4 megapixels that is not a power-of-two atlas (glows, large
-		//    backgrounds): shown at the stage zoom, the lost detail is hard to see;
-		//  - any image of 1 megapixel or more once 320 MB of textures are live, so mods with heavy stages keep loading.
-		// Texture coordinates are normalized, so a smaller texture still maps onto the same sprite.
+		// large images go to half size when video memory gets full; render targets are never touched
 		static bool ShrinkImageUpload(GLuint texture, int x, int y, int width, int height, GLenum format, GLenum type)
 		{
 			if (x != 0 || y != 0)
@@ -1558,8 +1535,7 @@ namespace lime
 				return false;
 
 			const uint64_t pixels = (uint64_t)width * (uint64_t)height;
-			// v10: full quality while video memory has room; large images are halved once live textures pass 160 MB.
-			// Piglet's 512 MB pool fragments, and uploads already failed at ~220 MB live, so 320 MB was too late.
+			// full quality until live textures pass 160 MB
 			const bool memoryFull = g_textureTotal >= g_shrinkAbove && pixels >= 1024u * 1024u;
 
 			if (!memoryFull)
@@ -1600,9 +1576,7 @@ namespace lime
 		bool GpuTextureSubImage(unsigned int target, int level, int xoffset, int yoffset, int width, int height, unsigned int format,
 			unsigned int type, const void *data)
 		{
-			// OpenFL allocates large textures empty and uploads the pixels with glTexSubImage2D. When the allocation was
-			// stored smaller, the pixels are halved the same number of times and written at the scaled position; written at
-			// full size they would wrap around the smaller rows and come out scrambled.
+			// allocation stored smaller: halve the pixels the same way and write at the scaled position
 			if (target != GL_TEXTURE_2D || level != 0 || !data)
 				return false;
 

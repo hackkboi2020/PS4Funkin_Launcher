@@ -15,8 +15,14 @@ class MissingAssetsScreen
     "assets/data/levels/week1.json",
     "assets/images/gfDanceTitle.png",
     "assets/shared/images/characters/bf/spritemap1.png",
-    "assets/fonts/vcr.ttf"
+    "assets/fonts/vcr.ttf",
+    "assets/fonts/vcr-bmp.png",
+    "assets/fonts/vcr-bmp.fnt"
   ];
+
+  // files the game can't run without, from the data kit's assets_index.txt
+  static final CRITICAL_FOLDERS:Array<String> = ["assets/fonts/"];
+  static final SHOWN:Int = 8;
 
   static final WIDTH:Int = 1920;
   static final HEIGHT:Int = 1080;
@@ -34,6 +40,8 @@ class MissingAssetsScreen
   static var canvas:BitmapData;
   static var lastCheck:Float = 0;
   static var lastMissing:Int = -1;
+  static var indexChecked:Bool = false;
+  static var partial:Bool = false;
 
   public static function missingFiles():Array<String>
   {
@@ -42,7 +50,45 @@ class MissingAssetsScreen
     {
       if (!FileSystem.exists(ApplicationMain.DATA_ROOT + path)) missing.push(path);
     }
+    var found = REQUIRED.length - missing.length;
+    for (path in indexedFiles())
+    {
+      var critical = false;
+      for (folder in CRITICAL_FOLDERS) if (StringTools.startsWith(path, folder)) critical = true;
+      if (critical && missing.indexOf(path) < 0 && !FileSystem.exists(ApplicationMain.DATA_ROOT + path)) missing.push(path);
+    }
+    partial = found > 0;
     return missing;
+  }
+
+  // assets_index.txt lists every file the data kit produced
+  static function indexedFiles():Array<String>
+  {
+    var index = ApplicationMain.DATA_ROOT + "assets_index.txt";
+    var files:Array<String> = [];
+    try
+    {
+      if (!FileSystem.exists(index)) return files;
+      for (line in sys.io.File.getContent(index).split("\n"))
+      {
+        var path = StringTools.trim(line);
+        if (path.length > 0) files.push(path);
+      }
+    }
+    catch (e:Dynamic)
+    {
+      trace('assets: could not read assets_index.txt ($e)');
+    }
+    if (!indexChecked)
+    {
+      indexChecked = true;
+      var gaps = [for (path in files) if (!FileSystem.exists(ApplicationMain.DATA_ROOT + path)) path];
+      if (gaps.length > 0)
+        trace('assets: ${gaps.length} of ${files.length} files in assets_index.txt are missing on the console, first: ' + gaps.slice(0, 20).join(", "));
+      else if (files.length > 0)
+        trace('assets: all ${files.length} files in assets_index.txt are present');
+    }
+    return files;
   }
 
   public static function show(stage:Stage):Void
@@ -90,8 +136,16 @@ class MissingAssetsScreen
     }
     else
     {
-      y = text("Game assets not found", LEFT, y, 6, BRIGHT) + 30;
-      y = text("Copy your own assets folder from FNF 0.8.7 to the console.", LEFT, y, 3, TEXT) + 60;
+      if (partial)
+      {
+        y = text("Game assets incomplete", LEFT, y, 6, BRIGHT) + 30;
+        y = text("Some files did not reach the console. Copy the assets folder again.", LEFT, y, 3, TEXT) + 60;
+      }
+      else
+      {
+        y = text("Game assets not found", LEFT, y, 6, BRIGHT) + 30;
+        y = text("Copy your own assets folder from FNF 0.8.7 to the console.", LEFT, y, 3, TEXT) + 60;
+      }
 
       y = step("1", "Connect with FTP (GoldHEN, port 2121) or use a USB drive.", y);
       y = step("2", "Copy the folder to /data/FridayNative/assets", y);
@@ -100,10 +154,11 @@ class MissingAssetsScreen
       rule(y);
       y += 40;
       y = text("Missing files", LEFT, y, 3, DIM) + 24;
-      for (path in missing)
+      for (path in missing.slice(0, SHOWN))
       {
         y = text("/data/FridayNative/" + path, LEFT, y, 2, FAINT) + 14;
       }
+      if (missing.length > SHOWN) text("and " + (missing.length - SHOWN) + " more", LEFT, y, 2, FAINT);
     }
 
     rule(HEIGHT - 110);

@@ -91,7 +91,7 @@ class GameLog
     haxe.Log.trace = hook;
   }
 
-  /** Traces about cutscenes, dialogue and the countdown are kept in release builds too (story mode diagnostics). */
+  // cutscene, dialogue and countdown traces are kept in release builds
   static final RELEASE_KEYWORDS:Array<String> = ["cutscene", "dialogue", "conversation", "countdown", "started song", ".hxc", "polymod"];
 
   static function keepInRelease(text:String):Bool

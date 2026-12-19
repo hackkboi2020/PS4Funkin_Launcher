@@ -1,6 +1,4 @@
-/* OpenAL Soft extension entry points referenced by Lime's OpenALBindings.cpp.
-   OrbisAudio implements plain OpenAL 1.1 only, so EFX and the ALC_SOFT device
-   functions are inert here. Kept in C so no prototype from alext.h/efx.h is needed. */
+/* OpenAL Soft extension stubs for OpenALBindings.cpp */
 
 #define ORBIS_AL_INVALID_OPERATION 0xA004
 

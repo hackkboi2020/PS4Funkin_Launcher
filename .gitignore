@@ -64,3 +64,4 @@ desktop.ini
 /tests/lime/*
 !/tests/lime/CrashLog.hx
 /scripts/tools/build_shader_cache.ps1
+/*.zip

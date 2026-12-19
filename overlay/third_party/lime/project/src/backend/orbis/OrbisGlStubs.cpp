@@ -1,8 +1,4 @@
-// Funkin' Native - Lime Orbis backend (KSOFCC from Roberix Studios)
-//
-// OpenGL ES 2.0 entry points that Lime binds but PS4GL_GNM does not implement. Built only with orbis_gnm
-// (LIME_ORBIS_GNM). They answer like a driver with nothing to report: queries return zero or a neutral value,
-// state changes are ignored. Each one logs its first call so a missing feature shows up in lime.log.
+// GL entry points PS4GL_GNM does not implement: neutral answers, first call logged
 
 #ifdef LIME_ORBIS_GNM
 

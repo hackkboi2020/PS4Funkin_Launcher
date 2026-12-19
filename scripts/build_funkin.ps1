@@ -26,7 +26,7 @@ $Hxml    = "$Out\funkin.hxml"
 $Main    = "ApplicationMain"
 
 $Title     = "Funkin' Native"
-$Version   = "1.00"
+$Version   = "1.01"
 $TitleId   = "FNKN00001"
 $ContentId = "IV0000-FNKN00001_00-FUNKINNATIVE0000"
 
