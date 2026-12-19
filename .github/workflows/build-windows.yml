@@ -128,12 +128,15 @@ jobs:
           git config --global user.email "ci@example.invalid"
           git config --global user.name "CI"
           git config --global core.longpaths true
-          powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup\apply_overlay.ps1
-          if ($LASTEXITCODE -ne 0) { throw "apply_overlay failed" }
-          powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup\patch_funkin_orbis.ps1
-          if ($LASTEXITCODE -ne 0) { throw "patch_funkin_orbis failed" }
-          powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup\patch_funkin_modlist.ps1
-          if ($LASTEXITCODE -ne 0) { throw "patch_funkin_modlist failed" }
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\.github\scripts\run-step.ps1 apply_overlay .\scripts\setup\apply_overlay.ps1
+
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\.github\scripts\run-step.ps1 patch_funkin_orbis .\scripts\setup\patch_funkin_orbis.ps1
+
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\.github\scripts\run-step.ps1 patch_funkin_modlist .\scripts\setup\patch_funkin_modlist.ps1
+
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Stamp the version into the PKG
         working-directory: S:\KSOFCC\FridayNative
@@ -154,24 +157,25 @@ jobs:
         working-directory: S:\KSOFCC\FridayNative
         run: |
           if (-not (Test-Path S:\)) { subst S: "$env:GITHUB_WORKSPACE\s" }
-          powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_ffmpeg.ps1 -Msys C:\msys64 -Llvm "$env:LLVM_BIN"
-          if ($LASTEXITCODE -ne 0) { throw "build_ffmpeg failed" }
-          powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\patch_ffmpeg_video.ps1
-          if ($LASTEXITCODE -ne 0) { throw "patch_ffmpeg_video failed" }
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\.github\scripts\run-step.ps1 build_ffmpeg .\scripts\build_ffmpeg.ps1 -Msys C:\msys64 -Llvm "$env:LLVM_BIN"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\.github\scripts\run-step.ps1 patch_ffmpeg_video .\scripts\patch_ffmpeg_video.ps1
+
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build Lime for the PS4
         working-directory: S:\KSOFCC\FridayNative
         run: |
           if (-not (Test-Path S:\)) { subst S: "$env:GITHUB_WORKSPACE\s" }
-          powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_lime_native.ps1 -Gnm
-          if ($LASTEXITCODE -ne 0) { throw "build_lime_native failed" }
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\.github\scripts\run-step.ps1 build_lime_native .\scripts\build_lime_native.ps1 -Gnm
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build the game and the PKG
         working-directory: S:\KSOFCC\FridayNative
         run: |
           if (-not (Test-Path S:\)) { subst S: "$env:GITHUB_WORKSPACE\s" }
-          powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_funkin.ps1 -Release -Gnm
-          if ($LASTEXITCODE -ne 0) { throw "build_funkin failed" }
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\.github\scripts\run-step.ps1 build_funkin .\scripts\build_funkin.ps1 -Release -Gnm
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload the PKG
         if: success()
@@ -190,6 +194,7 @@ jobs:
             s/KSOFCC/FridayNative/build/*.log
             s/KSOFCC/FridayNative/build/*.txt
             s/KSOFCC/FridayNative/build/logs/*.log
+            logs/*.log
           if-no-files-found: ignore
 
   release:
