@@ -3,23 +3,65 @@ name: Build PS4 PKG (Windows)
 # Builds the fork with the original Funkin' Native scripts, which expect the project on
 # an S: drive. The runner has no S: drive, so each step maps one to a folder in the
 # workspace with `subst`.
+#
+# Versioning: the next version is worked out from the existing release tags
+# (launcher-0.1.N). A tag is only created when the build succeeds, so a failed build never
+# uses up a version number.
 
 on:
   workflow_dispatch:
+    inputs:
+      draft:
+        description: "Create the release as a draft instead of publishing it"
+        type: boolean
+        default: false
   push:
     branches: [main]
+    paths-ignore:
+      - "**.md"
+
+concurrency:
+  group: build-and-release
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 env:
   HAXE_VERSION: "4.3.7"
-  OPENORBIS_URL: https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.3/toolchain-llvm-18.2.zip
+  OPENORBIS_URL: https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.next.outputs.version }}
+      tag: ${{ steps.next.outputs.tag }}
+      pkgver: ${{ steps.next.outputs.pkgver }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Work out the next version
+        id: next
+        run: |
+          last=$(git tag --list 'launcher-*' --sort=-v:refname | head -n1)
+          if [ -z "$last" ]; then n=1; else n=$(( ${last##*.} + 1 )); fi
+          version="0.1.$n"
+          # The PKG version field is two digits, a dot and two digits.
+          pkgver=$(printf '01.%02d' $(( n % 100 )))
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=launcher-$version" >> "$GITHUB_OUTPUT"
+          echo "pkgver=$pkgver" >> "$GITHUB_OUTPUT"
+          echo "Next version: $version (last tag: ${last:-none})"
+
   build:
+    needs: version
     runs-on: windows-2022
     timeout-minutes: 350
+    env:
+      PKG_VERSION: ${{ needs.version.outputs.pkgver }}
     defaults:
       run:
         shell: powershell
@@ -48,16 +90,12 @@ jobs:
       - name: Install the OpenOrbis toolchain
         run: |
           if (-not (Test-Path S:\)) { subst S: "$env:GITHUB_WORKSPACE\s" }
-          $zip = "$env:RUNNER_TEMP\openorbis.zip"
-          Invoke-WebRequest $env:OPENORBIS_URL -OutFile $zip
-          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP\openorbis-unpack"
-          $tool = Get-ChildItem "$env:RUNNER_TEMP\openorbis-unpack" -Recurse -Filter create-fself.exe | Select-Object -First 1
-          if (-not $tool) { throw "create-fself.exe not found in the OpenOrbis download" }
-          # bin\windows\create-fself.exe -> PS4Toolchain is two folders up
-          $toolchain = Split-Path (Split-Path $tool.DirectoryName -Parent) -Parent
-          New-Item -ItemType Directory -Force -Path S:\OpenOrbis | Out-Null
-          Move-Item $toolchain S:\OpenOrbis\PS4Toolchain
-          Get-ChildItem S:\OpenOrbis\PS4Toolchain | Select-Object Name
+          $archive = "$env:RUNNER_TEMP\openorbis.tar.gz"
+          Invoke-WebRequest $env:OPENORBIS_URL -OutFile $archive
+          # The archive holds OpenOrbis\PS4Toolchain, with Windows tools in bin\windows.
+          tar -xzf $archive -C S:\
+          if (-not (Test-Path S:\OpenOrbis\PS4Toolchain\bin\windows\create-fself.exe)) { throw "create-fself.exe not found after extracting the OpenOrbis toolchain" }
+          Get-ChildItem S:\OpenOrbis\PS4Toolchain\bin\windows | Select-Object Name
           # The FFmpeg script wants clang and lld in S:\LLVM\bin
           cmd /c mklink /J S:\LLVM "C:\Program Files\LLVM"
           & S:\LLVM\bin\clang.exe --version
@@ -80,6 +118,21 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "patch_funkin_orbis failed" }
           powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup\patch_funkin_modlist.ps1
           if ($LASTEXITCODE -ne 0) { throw "patch_funkin_modlist failed" }
+
+      - name: Stamp the version into the PKG
+        working-directory: S:\KSOFCC\FridayNative
+        run: |
+          $file = ".\scripts\build_funkin.ps1"
+          $found = $false
+          $lines = Get-Content -LiteralPath $file | ForEach-Object {
+            if ($_ -match '^\$Version\s*=') { $found = $true; '$Version   = "' + $env:PKG_VERSION + '"' } else { $_ }
+          }
+          if ($found) {
+            Set-Content -LiteralPath $file -Value $lines -Encoding UTF8
+            Write-Host "PKG version set to $env:PKG_VERSION"
+          } else {
+            Write-Warning "No `$Version line found in build_funkin.ps1; the PKG keeps its own version"
+          }
 
       - name: Build FFmpeg for the PS4
         working-directory: S:\KSOFCC\FridayNative
@@ -122,3 +175,35 @@ jobs:
             s/KSOFCC/FridayNative/build/*.txt
             s/KSOFCC/FridayNative/build/logs/*.log
           if-no-files-found: ignore
+
+  release:
+    # Only runs when the build succeeded, so a failed build never creates a tag.
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: FunkinLauncher-pkg
+          path: dist
+
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum *.pkg > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create the release and tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+          VERSION: ${{ needs.version.outputs.version }}
+          DRAFT: ${{ inputs.draft && '--draft' || '' }}
+        run: |
+          gh release create "$TAG" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Funkin' Launcher $VERSION" \
+            --generate-notes \
+            $DRAFT
