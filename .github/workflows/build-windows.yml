@@ -87,18 +87,32 @@ jobs:
           "C:\haxe" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
           "HAXE_STD_PATH=C:\haxe\std" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      - name: Install the OpenOrbis toolchain
+      - name: Install the OpenOrbis toolchain and LLVM
         run: |
+          $ErrorActionPreference = "Continue"
           if (-not (Test-Path S:\)) { subst S: "$env:GITHUB_WORKSPACE\s" }
           $archive = "$env:RUNNER_TEMP\openorbis.tar.gz"
-          Invoke-WebRequest $env:OPENORBIS_URL -OutFile $archive
+          curl.exe -L --fail --retry 3 -o $archive $env:OPENORBIS_URL
+          Write-Host "download exit code: $LASTEXITCODE, size: $((Get-Item $archive).Length) bytes"
           # The archive holds OpenOrbis\PS4Toolchain, with Windows tools in bin\windows.
           tar -xzf $archive -C S:\
-          if (-not (Test-Path S:\OpenOrbis\PS4Toolchain\bin\windows\create-fself.exe)) { throw "create-fself.exe not found after extracting the OpenOrbis toolchain" }
+          Write-Host "tar exit code: $LASTEXITCODE"
+          if (-not (Test-Path S:\OpenOrbis\PS4Toolchain\bin\windows\create-fself.exe)) {
+            Write-Host "Contents of S:\ after extracting:"
+            Get-ChildItem S:\ -Recurse -Depth 3 -ErrorAction SilentlyContinue | Select-Object -First 60 FullName
+            throw "create-fself.exe not found after extracting the OpenOrbis toolchain"
+          }
           Get-ChildItem S:\OpenOrbis\PS4Toolchain\bin\windows | Select-Object Name
-          # The FFmpeg script wants clang and lld in S:\LLVM\bin
-          cmd /c mklink /J S:\LLVM "C:\Program Files\LLVM"
-          & S:\LLVM\bin\clang.exe --version
+
+          # clang and lld for the FFmpeg build
+          $llvm = "C:\Program Files\LLVM\bin"
+          if (-not ((Test-Path "$llvm\clang.exe") -and (Test-Path "$llvm\ld.lld.exe"))) {
+            Write-Host "LLVM not found on the runner; installing it"
+            choco install llvm -y --no-progress
+          }
+          & "$llvm\clang.exe" --version
+          if (-not (Test-Path "$llvm\ld.lld.exe")) { throw "ld.lld.exe not found in $llvm" }
+          "LLVM_BIN=$llvm" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Install the MSYS2 packages for FFmpeg
         run: |
@@ -138,7 +152,7 @@ jobs:
         working-directory: S:\KSOFCC\FridayNative
         run: |
           if (-not (Test-Path S:\)) { subst S: "$env:GITHUB_WORKSPACE\s" }
-          powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_ffmpeg.ps1 -Msys C:\msys64
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_ffmpeg.ps1 -Msys C:\msys64 -Llvm "$env:LLVM_BIN"
           if ($LASTEXITCODE -ne 0) { throw "build_ffmpeg failed" }
           powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\patch_ffmpeg_video.ps1
           if ($LASTEXITCODE -ne 0) { throw "patch_ffmpeg_video failed" }
