@@ -87,6 +87,23 @@ jobs:
           "C:\haxe" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
           "HAXE_STD_PATH=C:\haxe\std" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
+          # haxelib.exe is a Neko program and the Haxe zip does not include Neko, so install it too.
+          $nekoZip = "$env:RUNNER_TEMP\neko.zip"
+          Invoke-WebRequest "https://github.com/HaxeFoundation/neko/releases/download/v2-4-0/neko-2.4.0-win64.zip" -OutFile $nekoZip
+          Expand-Archive $nekoZip -DestinationPath "$env:RUNNER_TEMP\neko-unpack"
+          $nekoDir = Get-ChildItem "$env:RUNNER_TEMP\neko-unpack" -Directory | Select-Object -First 1
+          Move-Item $nekoDir.FullName "C:\neko"
+          "C:\neko" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          "NEKOPATH=C:\neko" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+          # Prove both tools run before anything depends on them.
+          $env:PATH = "C:\haxe;C:\neko;$env:PATH"
+          $env:NEKOPATH = "C:\neko"
+          haxe --version
+          if ($LASTEXITCODE -ne 0) { throw "haxe does not run" }
+          haxelib version
+          if ($LASTEXITCODE -ne 0) { throw "haxelib does not run" }
+
       - name: Install the OpenOrbis toolchain and LLVM
         run: |
           $ErrorActionPreference = "Continue"
@@ -177,6 +194,7 @@ jobs:
             haxelib newrepo
             Pop-Location
           }
+          if (-not (Test-Path .\third_party\funkin\.haxelib)) { throw "haxelib newrepo did not create third_party\funkin\.haxelib" }
           powershell -NoProfile -ExecutionPolicy Bypass -File .\.github\scripts\run-step.ps1 install_funkin_libs .\scripts\setup\install_funkin_libs.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
