@@ -216,6 +216,33 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File .\.github\scripts\run-step.ps1 install_funkin_libs .\scripts\setup\install_funkin_libs.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # The scripts call `haxelib run hxcpp`, so hxcpp must be registered with Haxe. The project's own
+      # copy (with the PS4 changes) is used, and its build tool has to be compiled first.
+      - name: Register hxcpp with Haxe
+        working-directory: S:\KSOFCC\FridayNative
+        run: |
+          if (-not (Test-Path S:\)) { subst S: "$env:GITHUB_WORKSPACE\s" }
+          New-Item -ItemType Directory -Force -Path C:\haxelib | Out-Null
+          haxelib setup C:\haxelib
+          if ($LASTEXITCODE -ne 0) { throw "haxelib setup failed" }
+          Push-Location .\third_party\hxcpp\tools\hxcpp
+          haxe compile.hxml
+          if ($LASTEXITCODE -ne 0) { throw "building the hxcpp tool failed" }
+          Pop-Location
+          if (-not (Test-Path .\third_party\hxcpp\hxcpp.n)) { throw "hxcpp.n was not produced" }
+          haxelib dev hxcpp S:\KSOFCC\FridayNative\third_party\hxcpp
+          if ($LASTEXITCODE -ne 0) { throw "haxelib dev hxcpp failed" }
+          haxelib path hxcpp
+          if ($LASTEXITCODE -ne 0) { throw "hxcpp is not registered with haxelib" }
+          # The game build runs Haxe from third_party\funkin, which has its own local haxelib folder.
+          # Haxe prefers that folder, so register hxcpp there too.
+          Push-Location .\third_party\funkin
+          haxelib dev hxcpp S:\KSOFCC\FridayNative\third_party\hxcpp
+          if ($LASTEXITCODE -ne 0) { throw "haxelib dev hxcpp (local) failed" }
+          haxelib path hxcpp
+          if ($LASTEXITCODE -ne 0) { throw "hxcpp is not registered in the local haxelib folder" }
+          Pop-Location
+
       - name: Stamp the version into the PKG
         working-directory: S:\KSOFCC\FridayNative
         run: |
