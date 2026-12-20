@@ -29,6 +29,8 @@ permissions:
 
 env:
   HAXE_VERSION: "4.3.7"
+  # hxcpp reuses compiled object files from here when the source and flags are unchanged
+  HXCPP_COMPILE_CACHE: C:\hxcache
   OPENORBIS_URL: https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz
 
 jobs:
@@ -77,22 +79,22 @@ jobs:
           subst S: "$env:GITHUB_WORKSPACE\s"
           Get-ChildItem S:\ | Select-Object Name
 
-      - name: Install Haxe
+      - name: Install Haxe and Neko
         run: |
+          $ProgressPreference = "SilentlyContinue"
+          New-Item -ItemType Directory -Force -Path C:\hxcache | Out-Null
           $zip = "$env:RUNNER_TEMP\haxe.zip"
-          Invoke-WebRequest "https://github.com/HaxeFoundation/haxe/releases/download/$env:HAXE_VERSION/haxe-$env:HAXE_VERSION-win64.zip" -OutFile $zip
-          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP\haxe-unpack"
-          $dir = Get-ChildItem "$env:RUNNER_TEMP\haxe-unpack" -Directory | Select-Object -First 1
-          Move-Item $dir.FullName "C:\haxe"
+          curl.exe -L --fail --retry 3 -s -o $zip "https://github.com/HaxeFoundation/haxe/releases/download/$env:HAXE_VERSION/haxe-$env:HAXE_VERSION-win64.zip"
+          New-Item -ItemType Directory -Force -Path C:\haxe | Out-Null
+          tar -xf $zip -C C:\haxe --strip-components=1
           "C:\haxe" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
           "HAXE_STD_PATH=C:\haxe\std" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
           # haxelib.exe is a Neko program and the Haxe zip does not include Neko, so install it too.
           $nekoZip = "$env:RUNNER_TEMP\neko.zip"
-          Invoke-WebRequest "https://github.com/HaxeFoundation/neko/releases/download/v2-4-0/neko-2.4.0-win64.zip" -OutFile $nekoZip
-          Expand-Archive $nekoZip -DestinationPath "$env:RUNNER_TEMP\neko-unpack"
-          $nekoDir = Get-ChildItem "$env:RUNNER_TEMP\neko-unpack" -Directory | Select-Object -First 1
-          Move-Item $nekoDir.FullName "C:\neko"
+          curl.exe -L --fail --retry 3 -s -o $nekoZip "https://github.com/HaxeFoundation/neko/releases/download/v2-4-0/neko-2.4.0-win64.zip"
+          New-Item -ItemType Directory -Force -Path C:\neko | Out-Null
+          tar -xf $nekoZip -C C:\neko --strip-components=1
           "C:\neko" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
           "NEKOPATH=C:\neko" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
@@ -104,12 +106,21 @@ jobs:
           haxelib version
           if ($LASTEXITCODE -ne 0) { throw "haxelib does not run" }
 
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@v6
+        with:
+          path: C:\hxcache
+          key: hxcpp-cache-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            hxcpp-cache-${{ runner.os }}-
+
       - name: Install the OpenOrbis toolchain and LLVM
         run: |
           $ErrorActionPreference = "Continue"
           if (-not (Test-Path S:\)) { subst S: "$env:GITHUB_WORKSPACE\s" }
           $archive = "$env:RUNNER_TEMP\openorbis.tar.gz"
-          curl.exe -L --fail --retry 3 -o $archive $env:OPENORBIS_URL
+          $ProgressPreference = "SilentlyContinue"
+          curl.exe -L --fail --retry 3 -s -o $archive $env:OPENORBIS_URL
           Write-Host "download exit code: $LASTEXITCODE, size: $((Get-Item $archive).Length) bytes"
           # The archive holds OpenOrbis\PS4Toolchain, with Windows tools in bin\windows.
           # tar cannot create files through a SUBST drive (it uses \\?\S:\ paths), so it
@@ -123,20 +134,26 @@ jobs:
           }
           Get-ChildItem S:\OpenOrbis\PS4Toolchain\bin\windows | Select-Object Name
 
-          # clang and lld for the FFmpeg build
+          # clang and lld for the FFmpeg build. FFmpeg's configure cannot cope with a space in the
+          # compiler path ("C:/Program Files/..."), so expose LLVM at S:\LLVM through a junction
+          # created at the real folder behind S:.
           $llvm = "C:\Program Files\LLVM\bin"
           if (-not ((Test-Path "$llvm\clang.exe") -and (Test-Path "$llvm\ld.lld.exe"))) {
             Write-Host "LLVM not found on the runner; installing it"
             choco install llvm -y --no-progress
           }
-          & "$llvm\clang.exe" --version
-          if (-not (Test-Path "$llvm\ld.lld.exe")) { throw "ld.lld.exe not found in $llvm" }
-          "LLVM_BIN=$llvm" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          New-Item -ItemType Junction -Path "$env:GITHUB_WORKSPACE\s\LLVM" -Target "C:\Program Files\LLVM" | Out-Null
+          & S:\LLVM\bin\clang.exe --version
+          if (-not (Test-Path S:\LLVM\bin\ld.lld.exe)) { throw "ld.lld.exe not found in S:\LLVM\bin" }
+          "LLVM_BIN=S:\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Install the MSYS2 packages for FFmpeg
         run: |
           & C:\msys64\usr\bin\bash.exe -lc "pacman -S --needed --noconfirm make nasm curl tar xz diffutils gcc"
           if ($LASTEXITCODE -ne 0) { throw "pacman failed" }
+          if (-not (Test-Path S:\)) { subst S: "$env:GITHUB_WORKSPACE\s" }
+          & C:\msys64\usr\bin\bash.exe -lc "'S:/LLVM/bin/clang' --version"
+          if ($LASTEXITCODE -ne 0) { throw "MSYS2 bash cannot run clang from S:/LLVM/bin" }
 
       - name: Get the libraries
         working-directory: S:\KSOFCC\FridayNative
@@ -145,6 +162,7 @@ jobs:
           git config --global user.email "ci@example.invalid"
           git config --global user.name "CI"
           git config --global core.longpaths true
+          git config --global submodule.fetchJobs 8
           powershell -NoProfile -ExecutionPolicy Bypass -File .\.github\scripts\run-step.ps1 apply_overlay .\scripts\setup\apply_overlay.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -213,14 +231,33 @@ jobs:
             Write-Warning "No `$Version line found in build_funkin.ps1; the PKG keeps its own version"
           }
 
+      - name: Restore the FFmpeg build
+        id: ffmpeg-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: s/KSOFCC/FridayNative/third_party/ffmpeg/ps4
+          key: ffmpeg-ps4-${{ hashFiles('s/KSOFCC/FridayNative/scripts/build_ffmpeg.ps1', 's/KSOFCC/FridayNative/scripts/build_ffmpeg_ps4.sh') }}-${{ env.OPENORBIS_URL }}
+
       - name: Build FFmpeg for the PS4
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
         working-directory: S:\KSOFCC\FridayNative
         run: |
           if (-not (Test-Path S:\)) { subst S: "$env:GITHUB_WORKSPACE\s" }
           powershell -NoProfile -ExecutionPolicy Bypass -File .\.github\scripts\run-step.ps1 build_ffmpeg .\scripts\build_ffmpeg.ps1 -Msys C:\msys64 -Llvm "$env:LLVM_BIN"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          powershell -NoProfile -ExecutionPolicy Bypass -File .\.github\scripts\run-step.ps1 patch_ffmpeg_video .\scripts\patch_ffmpeg_video.ps1
 
+      - name: Save the FFmpeg build
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: s/KSOFCC/FridayNative/third_party/ffmpeg/ps4
+          key: ffmpeg-ps4-${{ hashFiles('s/KSOFCC/FridayNative/scripts/build_ffmpeg.ps1', 's/KSOFCC/FridayNative/scripts/build_ffmpeg_ps4.sh') }}-${{ env.OPENORBIS_URL }}
+
+      - name: Patch FFmpeg video support
+        working-directory: S:\KSOFCC\FridayNative
+        run: |
+          if (-not (Test-Path S:\)) { subst S: "$env:GITHUB_WORKSPACE\s" }
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\.github\scripts\run-step.ps1 patch_ffmpeg_video .\scripts\patch_ffmpeg_video.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build Lime for the PS4
@@ -236,6 +273,13 @@ jobs:
           if (-not (Test-Path S:\)) { subst S: "$env:GITHUB_WORKSPACE\s" }
           powershell -NoProfile -ExecutionPolicy Bypass -File .\.github\scripts\run-step.ps1 build_funkin .\scripts\build_funkin.ps1 -Release -Gnm
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Save the compiler cache
+        if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: C:\hxcache
+          key: hxcpp-cache-${{ runner.os }}-${{ github.run_id }}
 
       - name: Upload the PKG
         if: success()
