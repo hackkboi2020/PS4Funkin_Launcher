@@ -37,9 +37,13 @@ try {
 }
 
 if ($exitCode -ne 0) {
-    $tail = @(Get-Content -LiteralPath $Log -Tail 40 -ErrorAction SilentlyContinue)
-    $text = ($tail -join "`n")
-    if ($text.Length -gt 3500) { $text = $text.Substring($text.Length - 3500) }
+    $tail = @(Get-Content -LiteralPath $Log -Tail 25 -ErrorAction SilentlyContinue)
+    # Lines that usually name the real cause, wherever they are in the output.
+    $pattern = 'Uncaught exception|Type not found|Could not find|not found|No such file|cannot open|fatal error|error:|Error:|Exception|is missing|failed'
+    $causes = @(Select-String -LiteralPath $Log -Pattern $pattern -ErrorAction SilentlyContinue |
+        ForEach-Object { $_.Line.Trim() } | Where-Object { $_ -notmatch 'Called from here' } | Select-Object -Unique -First 12)
+    $text = "Likely cause:`n" + ($causes -join "`n") + "`n`nLast lines:`n" + ($tail -join "`n")
+    if ($text.Length -gt 3500) { $text = $text.Substring(0, 3500) }
     $encoded = $text.Replace("%", "%25").Replace("`r", "").Replace("`n", "%0A")
     Write-Host "::error title=$Name failed (exit code $exitCode)::$encoded"
     if ($env:GITHUB_STEP_SUMMARY) {

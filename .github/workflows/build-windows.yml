@@ -166,9 +166,9 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File .\.github\scripts\run-step.ps1 apply_overlay .\scripts\setup\apply_overlay.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      # The game bakes a few files into the program at compile time (credits and the editor
-      # UI layouts). They live in the assets\exclude folder of the game's asset repository.
-      # Only that small folder is fetched; no music, images or other game assets.
+      # The game reads some of its data files while compiling (credits, UI layouts, and the data
+      # registries under preload\data). Only those two small folders of the game's asset
+      # repository are fetched (about 6 MB); no music, images or other game assets.
       - name: Get the build-time game data (assets exclude folder only)
         working-directory: S:\KSOFCC\FridayNative
         run: |
@@ -185,14 +185,15 @@ jobs:
           git remote add origin https://github.com/FunkinCrew/Funkin.assets
           git config extensions.partialClone origin
           git sparse-checkout init --cone
-          git sparse-checkout set exclude
+          git sparse-checkout set exclude preload/data
           git fetch --depth 1 --filter=blob:none origin $sha
           if ($LASTEXITCODE -ne 0) { throw "git fetch of the assets failed" }
           git checkout -q FETCH_HEAD
           if ($LASTEXITCODE -ne 0) { throw "git checkout of the assets failed" }
           Pop-Location
           if (-not (Test-Path "$dir\exclude\data\credits.json")) { throw "exclude\data\credits.json is missing after the fetch" }
-          Get-ChildItem "$dir\exclude" -Recurse -File | Measure-Object | ForEach-Object { Write-Host "$($_.Count) files fetched" }
+          if (-not (Test-Path "$dir\preload\data\ui\freeplay\albums")) { throw "preload\data\ui\freeplay\albums is missing after the fetch" }
+          Get-ChildItem "$dir\exclude","$dir\preload\data" -Recurse -File | Measure-Object | ForEach-Object { Write-Host "$($_.Count) files fetched" }
 
       - name: Apply the port's changes
         working-directory: S:\KSOFCC\FridayNative
@@ -258,12 +259,21 @@ jobs:
             Write-Warning "No `$Version line found in build_funkin.ps1; the PKG keeps its own version"
           }
 
+      - name: Compute the FFmpeg cache key
+        id: ffkey
+        run: |
+          $files = @("s\KSOFCC\FridayNative\scripts\build_ffmpeg.ps1", "s\KSOFCC\FridayNative\scripts\build_ffmpeg_ps4.sh")
+          $text = ($files | ForEach-Object { (Get-Content -Raw -LiteralPath $_) -replace "`r`n", "`n" }) -join "|"
+          $sha = [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash([System.Text.Encoding]::UTF8.GetBytes($text))).Replace("-", "").ToLower()
+          "key=ffmpeg-ps4-$sha-openorbis-0.5.4" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "FFmpeg cache key: ffmpeg-ps4-$sha-openorbis-0.5.4"
+
       - name: Restore the FFmpeg build
         id: ffmpeg-cache
         uses: actions/cache/restore@v6
         with:
           path: s/KSOFCC/FridayNative/third_party/ffmpeg/ps4
-          key: ffmpeg-ps4-${{ hashFiles('s/KSOFCC/FridayNative/scripts/build_ffmpeg.ps1', 's/KSOFCC/FridayNative/scripts/build_ffmpeg_ps4.sh') }}-${{ env.OPENORBIS_URL }}
+          key: ${{ steps.ffkey.outputs.key }}
 
       - name: Build FFmpeg for the PS4
         if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
@@ -278,7 +288,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: s/KSOFCC/FridayNative/third_party/ffmpeg/ps4
-          key: ffmpeg-ps4-${{ hashFiles('s/KSOFCC/FridayNative/scripts/build_ffmpeg.ps1', 's/KSOFCC/FridayNative/scripts/build_ffmpeg_ps4.sh') }}-${{ env.OPENORBIS_URL }}
+          key: ${{ steps.ffkey.outputs.key }}
 
       - name: Patch FFmpeg video support
         working-directory: S:\KSOFCC\FridayNative
