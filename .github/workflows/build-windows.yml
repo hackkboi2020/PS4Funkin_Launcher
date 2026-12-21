@@ -110,9 +110,9 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: C:\hxcache
-          key: hxcpp-cache-${{ runner.os }}-${{ github.run_id }}
+          key: hxcpp-cache-v2-pthread-${{ runner.os }}-${{ github.run_id }}
           restore-keys: |
-            hxcpp-cache-${{ runner.os }}-
+            hxcpp-cache-v2-pthread-${{ runner.os }}-
 
       - name: Install the OpenOrbis toolchain and LLVM
         run: |
@@ -134,6 +134,12 @@ jobs:
           }
           Get-ChildItem S:\OpenOrbis\PS4Toolchain\bin\windows | Select-Object Name
 
+          # Haxe's standard library includes <xlocale.h>, which these OpenOrbis headers do not have.
+          # Its locale functions are in <locale.h>, so a one-line header is enough.
+          $shim = "$env:GITHUB_WORKSPACE\s\OpenOrbis\PS4Toolchain\include\xlocale.h"
+          Set-Content -LiteralPath $shim -Value "#pragma once`n#include <locale.h>" -Encoding ASCII
+          if (-not (Test-Path S:\OpenOrbis\PS4Toolchain\include\xlocale.h)) { throw "could not create xlocale.h" }
+
           # clang and lld for the FFmpeg build. FFmpeg's configure cannot cope with a space in the
           # compiler path ("C:/Program Files/..."), so expose LLVM at S:\LLVM through a junction
           # created at the real folder behind S:.
@@ -146,6 +152,19 @@ jobs:
           & S:\LLVM\bin\clang.exe --version
           if (-not (Test-Path S:\LLVM\bin\ld.lld.exe)) { throw "ld.lld.exe not found in S:\LLVM\bin" }
           "LLVM_BIN=S:\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      # The OpenOrbis headers declare the pthread attribute types 4 bytes wide, but the console's
+      # thread library writes 8 bytes into them, which corrupts the stack at run time. The project
+      # ships a script that widens those types; it has to run before anything is compiled.
+      - name: Patch the PS4 headers for threads
+        working-directory: S:\KSOFCC\FridayNative
+        run: |
+          if (-not (Test-Path S:\)) { subst S: "$env:GITHUB_WORKSPACE\s" }
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\.github\scripts\run-step.ps1 patch_pthread_attr .\scripts\setup\patch_pthread_attr.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $patched = Select-String -Path S:\OpenOrbis\PS4Toolchain\include\bits\alltypes.h -Pattern "unsigned long __attr\[2\]" 
+          if (-not $patched) { throw "the pthread attribute types were not widened in alltypes.h" }
+          $patched | ForEach-Object { Write-Host $_.Line.Trim() }
 
       - name: Install the MSYS2 packages for FFmpeg
         run: |
@@ -262,11 +281,11 @@ jobs:
       - name: Compute the FFmpeg cache key
         id: ffkey
         run: |
-          $files = @("s\KSOFCC\FridayNative\scripts\build_ffmpeg.ps1", "s\KSOFCC\FridayNative\scripts\build_ffmpeg_ps4.sh")
+          $files = @("s\KSOFCC\FridayNative\scripts\build_ffmpeg.ps1", "s\KSOFCC\FridayNative\scripts\build_ffmpeg_ps4.sh", "s\KSOFCC\FridayNative\scripts\setup\patch_pthread_attr.ps1")
           $text = ($files | ForEach-Object { (Get-Content -Raw -LiteralPath $_) -replace "`r`n", "`n" }) -join "|"
           $sha = [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash([System.Text.Encoding]::UTF8.GetBytes($text))).Replace("-", "").ToLower()
-          "key=ffmpeg-ps4-$sha-openorbis-0.5.4" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          Write-Host "FFmpeg cache key: ffmpeg-ps4-$sha-openorbis-0.5.4"
+          "key=ffmpeg-ps4-$sha-openorbis-0.5.4-pthread" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "FFmpeg cache key: ffmpeg-ps4-$sha-openorbis-0.5.4-pthread"
 
       - name: Restore the FFmpeg build
         id: ffmpeg-cache
@@ -316,7 +335,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: C:\hxcache
-          key: hxcpp-cache-${{ runner.os }}-${{ github.run_id }}
+          key: hxcpp-cache-v2-pthread-${{ runner.os }}-${{ github.run_id }}
 
       - name: Upload the PKG
         if: success()
